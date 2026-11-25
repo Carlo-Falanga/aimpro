@@ -28,7 +28,6 @@ use crate::aspetto;
 use crate::banco::Banco;
 use crate::camera;
 use crate::config::{self, Config};
-use crate::esporta;
 use crate::giro::{Caso, Esito, Giro, Riepilogo};
 use crate::grafica::{Grafica, MAX_SFERE, Scena, SferaGpu, Sfere, StratoEgui};
 use crate::home::{self, Home, InfoHome, Pagina};
@@ -37,8 +36,10 @@ use crate::interfaccia::{self, Azione, InfoMenu};
 use crate::latenza::{CAMPIONI_PANNELLO, Latenza, testo_pannello};
 use crate::registro::Registro;
 use crate::scenari::{self, Parametri, Scenario};
+use crate::schermata_statistiche::Vista;
 use crate::sensibilita::{Casuale, Variazione, fov_verticale, radianti_per_count, testo_variazione};
 use crate::sistema;
+use crate::statistiche::{Sintesi, Statistiche};
 use crate::storico::{self, Confronto, GiroSalvato, Ora, Storico};
 use crate::suoni::{Suoni, Suono};
 use crate::tempo;
@@ -99,8 +100,6 @@ pub struct App {
     scenario_giro: usize,
     /// Dimensione e velocità dei bersagli del giro in corso (o dell'ultimo): quelle che si salvano con lui.
     parametri_giro: Parametri,
-    /// Lo scenario mostrato nelle Statistiche.
-    scenario_statistiche: String,
     /// Quando sono comparsi la pausa o il riepilogo: i loro pulsanti rispondono dopo `ATTESA_PULSANTI`.
     entrata: Option<Instant>,
     /// La home: pagina e filtri della libreria; la pagina del frame prima, per ridisegnare quando cambia.
@@ -111,14 +110,16 @@ pub struct App {
     /// I giri salvati; il giro finito si aggiunge e si scrive in `fine_giro`. Si leggono in un thread partito
     /// all'avvio (`storico_in_arrivo`), così con migliaia di file la finestra non aspetta: vedi `storico()`.
     storico: Option<Storico>,
-    storico_in_arrivo: Option<std::thread::JoinHandle<Storico>>,
+    /// La sintesi di ogni giro per la schermata Statistiche, letta insieme allo storico.
+    statistiche: Statistiche,
+    storico_in_arrivo: Option<std::thread::JoinHandle<(Storico, Statistiche)>>,
+    /// Cosa si guarda nella schermata Statistiche.
+    vista: Vista,
     /// Quando è partito aimpro: i giri da qui in poi sono la sessione.
     avvio_ms: i64,
     /// L'ultimo giro rispetto al record di prima (nel riepilogo); `None` col banco, che non salva i giri.
     confronto: Option<Confronto>,
     avviso_storico: Option<String>,
-    /// L'esito dell'ultimo "Esporta CSV", mostrato nella schermata Statistiche.
-    esportato: Option<String>,
     pub latenza: Latenza,
     pub stato: Stato,
     imbardata: f64,
@@ -239,20 +240,18 @@ impl App {
             avvisi_scenari,
             scenario_giro: 0,
             parametri_giro: Parametri::STANDARD,
-            scenario_statistiche,
             entrata: None,
             home: Home::default(),
             home_pagina_prima: Pagina::Gioca,
             registro: Registro::new(OCCHIO),
             // Il banco non usa lo storico: niente lettura che si mescoli alle sue misure. La home ne ha uno vuoto.
-            storico: banco.is_some().then(|| Storico::vuoto(avvio)),
-            storico_in_arrivo: banco
-                .is_none()
-                .then(|| std::thread::spawn(move || Storico::carica(storico::cartella_predefinita(), avvio))),
+            storico: banco.is_some().then(Storico::vuoto),
+            statistiche: Statistiche::default(),
+            storico_in_arrivo: banco.is_none().then(|| std::thread::spawn(carica_storico)),
+            vista: Vista::di(scenario_statistiche),
             avvio_ms: avvio,
             confronto: None,
             avviso_storico: None,
-            esportato: None,
             latenza: Latenza::new(),
             stato: Stato::Menu,
             imbardata: 0.0,
@@ -541,30 +540,25 @@ impl App {
         );
         // Con la sensibilità a caso il giro si salva con quella usata e non fa record.
         g.impostazioni = g.impostazioni.clone().con_a_caso(&self.config, &self.casuale);
+        let mut sintesi = Sintesi::da_giro(&g, None);
         let (confronto, scritto) = self.storico().aggiungi(g, ora);
         self.confronto = Some(confronto);
-        if let Err(e) = scritto {
-            self.avviso_storico = Some(format!("giro non salvato nello storico: {e}"));
+        match scritto {
+            Ok(p) => sintesi.percorso = Some(p),
+            Err(e) => self.avviso_storico = Some(format!("giro non salvato nello storico: {e}")),
         }
+        self.statistiche.aggiungi(sintesi);
     }
 
     /// Lo storico letto dal thread partito all'avvio; se non ha ancora finito, lo aspetta.
     fn storico(&mut self) -> &mut Storico {
-        let (in_arrivo, avvio) = (&mut self.storico_in_arrivo, self.avvio_ms);
-        self.storico.get_or_insert_with(|| {
-            in_arrivo
-                .take()
-                .and_then(|t| t.join().ok())
-                .unwrap_or_else(|| Storico::carica(storico::cartella_predefinita(), avvio))
-        })
-    }
-
-    fn esporta_csv(&mut self) {
-        let cartella = esporta::documenti().join("aimpro");
-        self.esportato = Some(match esporta::esporta(self.storico().giri(), &cartella, Ora::adesso()) {
-            Ok(p) => format!("Esportato in {}", p.display()),
-            Err(e) => format!("Esportazione non riuscita in {}: {e}", cartella.display()),
-        });
+        if self.storico.is_none() {
+            let (s, st) =
+                self.storico_in_arrivo.take().and_then(|t| t.join().ok()).unwrap_or_else(carica_storico);
+            self.statistiche = st;
+            self.storico = Some(s);
+        }
+        self.storico.as_mut().expect("storico appena caricato")
     }
 
     /// Applica i count fino ai totali `(dx, dy)`.
@@ -803,8 +797,7 @@ impl App {
             (g.scheda.name.clone(), format!("{:?}", g.presentazione()))
         });
         let avviso = self.avviso.clone();
-        let (confronto, avviso_storico, esportato) =
-            (self.confronto, self.avviso_storico.clone(), self.esportato.clone());
+        let (confronto, avviso_storico) = (self.confronto, self.avviso_storico.clone());
         let sensibilita_usata = self.sensibilita_usata.clone();
         if stato_ora == Stato::Menu {
             // Le statistiche aspettano lo storico; le altre pagine lo usano appena il thread ha finito.
@@ -815,6 +808,7 @@ impl App {
         }
         let storico = self.storico.as_ref();
         let mut home = std::mem::take(&mut self.home);
+        let (adesso_ms, avvio_ms) = (storico::istante_ms(), self.avvio_ms);
         // Fuori dal giro le misure non cambiano: il testo si ricalcola solo se ci sono frame nuovi.
         let pannello = if self.pannello_visibile {
             let n = self.latenza.versione();
@@ -831,7 +825,6 @@ impl App {
         let attesa = attesa_pulsanti(self.entrata, Instant::now());
         let scenari = &self.scenari;
         let scenario = &self.scenari[self.scenario_giro.min(self.scenari.len() - 1)];
-        let mut scelta_statistiche = self.scenario_statistiche.clone();
 
         let mut azione = Azione::Nessuna;
         let mut uscita = self.egui_ctx.run_ui(input, |ui| {
@@ -841,7 +834,7 @@ impl App {
                     ui,
                     &mut home,
                     &mut cfg,
-                    &mut scelta_statistiche,
+                    &mut self.vista,
                     &InfoHome {
                         menu: InfoMenu {
                             scheda: &scheda,
@@ -855,7 +848,9 @@ impl App {
                             avvisi_scenari: &self.avvisi_scenari,
                         },
                         storico,
-                        esportato: esportato.as_deref(),
+                        statistiche: &self.statistiche,
+                        adesso_ms,
+                        avvio_ms,
                     },
                 ),
                 Stato::Pausa => interfaccia::pausa(ui, restanti, attesa),
@@ -929,10 +924,6 @@ impl App {
                 self.da_salvare = true;
             }
         }
-        if scelta_statistiche != self.scenario_statistiche {
-            self.scenario_statistiche = scelta_statistiche;
-            self.ridisegna();
-        }
         self.esegui(azione);
         // Si scrive il file solo a mouse rilasciato: trascinare un valore cambia le impostazioni a ogni frame.
         if self.da_salvare && !self.egui_ctx.input(|i| i.pointer.any_down()) {
@@ -961,22 +952,19 @@ impl App {
             Azione::Statistiche => {
                 self.salva_se_serve();
                 // Le statistiche aprono sullo scenario del giro appena fatto, o su quello scelto nel menu.
-                self.scenario_statistiche = match self.stato {
+                self.vista.scenario = match self.stato {
                     Stato::Riepilogo(_) => self.scenario().id.clone(),
                     _ => self.config.scenario.clone(),
                 };
                 self.torna_al_menu();
-                self.esportato = None;
+                // Si riapre sulla scheda di prima, ma non su un giro aperto.
+                self.vista.dettaglio = None;
                 self.home.pagina = Pagina::Statistiche;
             }
             Azione::ProvaSuono => {
                 // Anche a fine trascinamento del volume: il valore nuovo si applica e si salva.
                 self.esegui(Azione::Impostazioni);
                 self.suoni.suona(Suono::Colpo);
-            }
-            Azione::EsportaCsv => {
-                self.esporta_csv();
-                self.ridisegna();
             }
             Azione::Aggiorna => {
                 self.salva_se_serve();
@@ -1151,6 +1139,13 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::Escape) => match self.stato {
                         Stato::Giro => self.pausa(),
                         Stato::Pausa => self.riprendi(),
+                        // Esc dal dettaglio di un giro, nella pagina Statistiche, torna all'elenco.
+                        Stato::Menu
+                            if self.home.pagina == Pagina::Statistiche && self.vista.dettaglio.is_some() =>
+                        {
+                            self.vista.dettaglio = None;
+                            self.ridisegna();
+                        }
                         _ => {}
                     },
                     // R ricomincia lo stesso scenario da capo, dal giro, dalla pausa o dal riepilogo.
@@ -1210,6 +1205,15 @@ impl ApplicationHandler for App {
             }),
         }
     }
+}
+
+/// Lo storico e la sintesi di ogni giro per le statistiche, in una lettura sola della cartella.
+fn carica_storico() -> (Storico, Statistiche) {
+    let mut sintesi = Vec::new();
+    let s = Storico::carica_con(storico::cartella_predefinita(), |g, p| {
+        sintesi.push(Sintesi::da_giro(g, Some(p)));
+    });
+    (s, Statistiche::da_sintesi(sintesi))
 }
 
 #[cfg(test)]
