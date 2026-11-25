@@ -76,6 +76,8 @@ enum Tipo {
         quale: PaginaBanco,
         mouse: bool,
     },
+    /// L'avvio del programma, misurato prima delle altre fasi: dall'inizio di `main` al primo frame del menu.
+    Avvio,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -97,17 +99,22 @@ struct Soglia {
     cpu: Option<f64>,
     /// Mediana del lavoro del frame del giro (dalla lettura del mouse al ritorno di `present`), in ms.
     lavoro_ms: Option<f64>,
+    /// Solo per la fase "avvio": dall'inizio di `main` al primo frame del menu presentato, in ms.
+    avvio_ms: Option<f64>,
 }
 
 /// Memoria massima in ogni fase. Misurato il 25/11 (cinque banchi): fra 57 e 64 MB in tutti gli stati.
 const MEMORIA_MB: f64 = 70.0;
 
+/// Tempo massimo dall'inizio di `main` al primo frame del menu (provvisorio: si fissa con le misure).
+const AVVIO_MS: f64 = 1000.0;
+
 const fn soglia(cpu: f64) -> Option<Soglia> {
-    Some(Soglia { memoria_mb: MEMORIA_MB, cpu: Some(cpu), lavoro_ms: None })
+    Some(Soglia { memoria_mb: MEMORIA_MB, cpu: Some(cpu), lavoro_ms: None, avvio_ms: None })
 }
 
 const fn soglia_giro(cpu: Option<f64>, lavoro_ms: f64) -> Option<Soglia> {
-    Some(Soglia { memoria_mb: MEMORIA_MB, cpu, lavoro_ms: Some(lavoro_ms) })
+    Some(Soglia { memoria_mb: MEMORIA_MB, cpu, lavoro_ms: Some(lavoro_ms), avvio_ms: None })
 }
 
 /// Un numero con la virgola, come si scrive in italiano.
@@ -116,7 +123,13 @@ fn virgola(x: f64, decimali: usize) -> String {
 }
 
 /// Il motivo per cui le misure di una fase superano le sue soglie, oppure `None` se stanno sotto (o uguali).
-fn oltre_soglia(s: Soglia, memoria_mb: f64, cpu: f64, lavoro_ms: Option<f64>) -> Option<String> {
+fn oltre_soglia(
+    s: Soglia,
+    memoria_mb: f64,
+    cpu: f64,
+    lavoro_ms: Option<f64>,
+    avvio_ms: Option<f64>,
+) -> Option<String> {
     let mut motivi = Vec::new();
     if memoria_mb > s.memoria_mb {
         motivi.push(format!(
@@ -139,7 +152,47 @@ fn oltre_soglia(s: Soglia, memoria_mb: f64, cpu: f64, lavoro_ms: Option<f64>) ->
             virgola(max, 3)
         ));
     }
+    if let (Some(max), Some(a)) = (s.avvio_ms, avvio_ms)
+        && a > max
+    {
+        motivi.push(format!("avvio {} ms oltre la soglia di {} ms", virgola(a, 0), virgola(max, 0)));
+    }
     if motivi.is_empty() { None } else { Some(motivi.join("; ")) }
+}
+
+/// I tempi dell'avvio: per ogni tappa i millisecondi dalla prima (l'inizio di `main`).
+fn tempi_tappe(tappe: &[sistema::Tappa]) -> Vec<(&'static str, f64)> {
+    let Some(inizio) = tappe.first().map(|t| t.qpc) else { return Vec::new() };
+    tappe.iter().map(|t| (t.nome, tempo::ms(t.qpc - inizio))).collect()
+}
+
+/// Dall'inizio di `main` al primo frame del menu presentato, in ms (`None` se non c'è ancora stato).
+fn durata_avvio(tappe: &[sistema::Tappa]) -> Option<f64> {
+    tempi_tappe(tappe).into_iter().find(|(n, _)| *n == sistema::PRIMO_MENU).map(|(_, ms)| ms)
+}
+
+/// Con `aimpro --avvio file`: aggiunge al file (CSV) una riga con i tempi dell'avvio appena finito, in ms dalla
+/// creazione del processo: prima di `main`, poi ogni tappa. La prima riga del file dice i nomi delle colonne.
+pub fn scrivi_avvio(file: &std::path::Path) {
+    let tappe = sistema::tappe_memoria();
+    let prima = sistema::prima_di_main_ms();
+    let mut riga = format!("{prima:.2}");
+    let mut intestazione = "\"creazione del processo → main\"".to_string();
+    for (nome, ms) in tempi_tappe(&tappe) {
+        let _ = write!(riga, ",{:.2}", prima + ms);
+        let _ = write!(intestazione, ",\"{nome}\"");
+    }
+    let nuovo = !file.exists();
+    if let Some(cartella) = file.parent() {
+        let _ = std::fs::create_dir_all(cartella);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        use std::io::Write as _;
+        if nuovo {
+            let _ = writeln!(f, "{intestazione}");
+        }
+        let _ = writeln!(f, "{riga}");
+    }
 }
 
 struct Partenza {
@@ -209,10 +262,20 @@ impl Drop for Banco {
 
 impl Banco {
     pub fn new(uscita: PathBuf, secondi_giro: f64) -> Self {
-        sistema::cicli_per_ms(); // la calibrazione dei cicli prima delle fasi, non durante
         let g = secondi_giro;
         // Le soglie: misurate il 25/11 su questo PC (240 Hz) con margine; il perché di ognuna nel CLAUDE.md.
         let fasi = vec![
+            Fase {
+                nome: "avvio",
+                tipo: Tipo::Avvio,
+                secondi: 0.0,
+                soglia: Some(Soglia {
+                    memoria_mb: MEMORIA_MB,
+                    cpu: None,
+                    lavoro_ms: None,
+                    avvio_ms: Some(AVVIO_MS),
+                }),
+            },
             Fase {
                 nome: "riscaldamento",
                 tipo: Tipo::Giro {
@@ -546,6 +609,11 @@ impl Banco {
         }
         app.imposta_suoni_banco(matches!(f.tipo, Tipo::Giro { suoni: true, .. }));
         match f.tipo {
+            Tipo::Avvio => {
+                // La calibrazione dei cicli qui e non in `Banco::new`: lì starebbe dentro il tempo dell'avvio
+                // (60 ms), qui viene prima di tutte le fasi che misurano la CPU.
+                sistema::cicli_per_ms();
+            }
             Tipo::Menu | Tipo::MenuMouse => {
                 if let Some(w) = &app.finestra {
                     w.set_minimized(false);
@@ -658,17 +726,23 @@ impl Banco {
         let memoria_mb = sistema::Memoria::mb(mem.privata);
         let cpu_cicli = cpu.cicli_ms / durata_ms * 100.0;
         let lavoro = (nel_giro && m.lavoro.n > 0).then_some(m.lavoro.mediana);
+        let avvio =
+            if matches!(f.tipo, Tipo::Avvio) { durata_avvio(&sistema::tappe_memoria()) } else { None };
         if let Some(s) = f.soglia {
-            let fuori = oltre_soglia(s, memoria_mb, cpu_cicli, lavoro);
+            let fuori = oltre_soglia(s, memoria_mb, cpu_cicli, lavoro, avvio);
             let _ = writeln!(
                 self.soglie,
-                "| {} | {} / {} | {} | {} | {} |",
+                "| {} | {} / {} | {} | {} | {} | {} |",
                 f.nome,
                 virgola(memoria_mb, 1),
                 virgola(s.memoria_mb, 0),
                 s.cpu.map_or("-".into(), |c| format!("{} / {}", virgola(cpu_cicli, 1), virgola(c, 0))),
                 match (s.lavoro_ms, lavoro) {
                     (Some(max), Some(l)) => format!("{} / {}", virgola(l, 3), virgola(max, 3)),
+                    _ => "-".into(),
+                },
+                match (s.avvio_ms, avvio) {
+                    (Some(max), Some(a)) => format!("{} / {}", virgola(a, 0), virgola(max, 0)),
                     _ => "-".into(),
                 },
                 if fuori.is_some() { "oltre" } else { "sotto" },
@@ -756,6 +830,10 @@ impl Banco {
             }
         };
         match f.tipo {
+            Tipo::Avvio if durata_avvio(&sistema::tappe_memoria()).is_none() => {
+                Some("il primo frame del menu non è stato presentato".into())
+            }
+            Tipo::Avvio => None,
             Tipo::Giro { vsync, limite_per_hz, pannello, suoni, scenario, clic_ms } => {
                 // Clic attesi: uno ogni clic_ms, con lo stesso margine dei movimenti.
                 let clic_attesi = (durata_ms * 0.9 / clic_ms as f64) as usize;
@@ -872,7 +950,11 @@ impl Banco {
         }
         let f = self.fasi[self.indice];
         let p = self.partenza.take().expect("partenza");
-        if tempo::ms(tempo::qpc() - p.qpc) < f.secondi * 1000.0 {
+        let trascorsi = tempo::ms(tempo::qpc() - p.qpc);
+        // La fase dell'avvio finisce appena il primo frame del menu è presentato (al più 10 s).
+        let aspetta_menu =
+            matches!(f.tipo, Tipo::Avvio) && !sistema::menu_presentato() && trascorsi < 10_000.0;
+        if trascorsi < f.secondi * 1000.0 || aspetta_menu {
             // In una fase di giro, se il giro è andato in pausa (primo piano perso) le misure sono falsate: la fase
             // riparte da capo, al massimo 3 volte; dopo, la riga si segna come non valida.
             if matches!(f.tipo, Tipo::Giro { .. }) && (app.stato == Stato::Pausa || !app.in_primo_piano) {
@@ -964,19 +1046,30 @@ impl Banco {
         let _ = writeln!(
             out,
             "\nConsumi contro le soglie (misura / soglia; memoria = set di lavoro privato a fine fase, CPU a cicli in \
-             % di un core, lavoro del frame = mediana): una fase oltre soglia è NON VALIDA.\n"
+             % di un core, lavoro del frame = mediana, avvio = dall'inizio di main al primo frame del menu \
+             presentato): una fase oltre soglia è NON VALIDA.\n"
         );
-        let _ = writeln!(out, "| fase | memoria MB | CPU % | lavoro del frame ms | esito |");
-        let _ = writeln!(out, "|---|---|---|---|---|");
+        let _ = writeln!(out, "| fase | memoria MB | CPU % | lavoro del frame ms | avvio ms | esito |");
+        let _ = writeln!(out, "|---|---|---|---|---|---|");
         out.push_str(&self.soglie);
-        let _ = writeln!(out, "\nMemoria alle tappe dell'avvio, in MB (privata / impegnata):\n");
-        for (tappa, m) in sistema::tappe_memoria() {
+        let _ = writeln!(
+            out,
+            "\nLe tappe dell'avvio: ms dall'inizio di main (e dalla tappa prima), memoria in MB (privata / \
+             impegnata). Prima di main (caricamento dell'.exe e delle DLL, dalla creazione del processo): {} ms.\n",
+            virgola(sistema::prima_di_main_ms(), 1)
+        );
+        let tappe = sistema::tappe_memoria();
+        let mut prima = 0.0;
+        for (t, (nome, ms)) in tappe.iter().zip(tempi_tappe(&tappe)) {
             let _ = writeln!(
                 out,
-                "- {tappa}: {:.1} / {:.1}",
-                sistema::Memoria::mb(m.privata),
-                sistema::Memoria::mb(m.impegnata)
+                "- {nome}: {} ms (+{}), {:.1} / {:.1}",
+                virgola(ms, 1),
+                virgola(ms - prima, 1),
+                sistema::Memoria::mb(t.memoria.privata),
+                sistema::Memoria::mb(t.memoria.impegnata)
             );
+            prima = ms;
         }
         if !self.note.is_empty() {
             let _ = writeln!(out, "\nNote:\n{}", self.note);
@@ -995,36 +1088,36 @@ impl Banco {
 mod test {
     use super::*;
 
-    const S: Soglia = Soglia { memoria_mb: 70.0, cpu: Some(8.0), lavoro_ms: Some(0.3) };
+    const S: Soglia = Soglia { memoria_mb: 70.0, cpu: Some(8.0), lavoro_ms: Some(0.3), avvio_ms: None };
 
     #[test]
     fn sotto_le_soglie_la_fase_vale() {
-        assert_eq!(oltre_soglia(S, 58.3, 4.2, Some(0.18)), None);
+        assert_eq!(oltre_soglia(S, 58.3, 4.2, Some(0.18), None), None);
         // Uguale alla soglia: vale ancora.
-        assert_eq!(oltre_soglia(S, 70.0, 8.0, Some(0.3)), None);
+        assert_eq!(oltre_soglia(S, 70.0, 8.0, Some(0.3), None), None);
     }
 
     #[test]
     fn la_memoria_sopra_soglia_rende_la_fase_non_valida() {
-        let motivo = oltre_soglia(S, 71.2, 4.2, Some(0.18)).expect("sopra soglia");
+        let motivo = oltre_soglia(S, 71.2, 4.2, Some(0.18), None).expect("sopra soglia");
         assert!(motivo.contains("memoria 71,2 MB oltre la soglia di 70 MB"), "{motivo}");
     }
 
     #[test]
     fn la_cpu_sopra_soglia_rende_la_fase_non_valida() {
-        let motivo = oltre_soglia(S, 58.3, 9.5, Some(0.18)).expect("sopra soglia");
+        let motivo = oltre_soglia(S, 58.3, 9.5, Some(0.18), None).expect("sopra soglia");
         assert!(motivo.contains("CPU 9,5% di un core oltre la soglia del 8%"), "{motivo}");
     }
 
     #[test]
     fn il_lavoro_del_frame_sopra_soglia_rende_la_fase_non_valida() {
-        let motivo = oltre_soglia(S, 58.3, 4.2, Some(0.41)).expect("sopra soglia");
+        let motivo = oltre_soglia(S, 58.3, 4.2, Some(0.41), None).expect("sopra soglia");
         assert!(motivo.contains("lavoro del frame 0,410 ms oltre la soglia di 0,300 ms"), "{motivo}");
     }
 
     #[test]
     fn piu_soglie_superate_finiscono_tutte_nel_motivo() {
-        let motivo = oltre_soglia(S, 80.0, 20.0, Some(1.0)).expect("sopra soglia");
+        let motivo = oltre_soglia(S, 80.0, 20.0, Some(1.0), None).expect("sopra soglia");
         assert!(
             motivo.contains("memoria") && motivo.contains("CPU") && motivo.contains("lavoro"),
             "{motivo}"
@@ -1033,10 +1126,10 @@ mod test {
 
     #[test]
     fn senza_soglia_di_cpu_o_di_lavoro_conta_solo_la_memoria() {
-        let s = Soglia { memoria_mb: 70.0, cpu: None, lavoro_ms: None };
-        assert_eq!(oltre_soglia(s, 60.0, 99.0, Some(5.0)), None);
+        let s = Soglia { memoria_mb: 70.0, cpu: None, lavoro_ms: None, avvio_ms: None };
+        assert_eq!(oltre_soglia(s, 60.0, 99.0, Some(5.0), None), None);
         // Fuori dal giro il lavoro del frame non si misura: senza campioni non si controlla.
-        assert_eq!(oltre_soglia(S, 60.0, 1.0, None), None);
+        assert_eq!(oltre_soglia(S, 60.0, 1.0, None, None), None);
     }
 
     #[test]
@@ -1049,5 +1142,32 @@ mod test {
             }
         }
         assert!(b.fasi.iter().any(|f| f.nome.starts_with("statistiche")));
+        assert_eq!(b.fasi[0].nome, "avvio", "l'avvio si misura prima di tutto");
+    }
+
+    #[test]
+    fn l_avvio_sopra_soglia_rende_la_fase_non_valida() {
+        let s = Soglia { memoria_mb: 70.0, cpu: None, lavoro_ms: None, avvio_ms: Some(400.0) };
+        assert_eq!(oltre_soglia(s, 60.0, 50.0, None, Some(399.0)), None);
+        let motivo = oltre_soglia(s, 60.0, 50.0, None, Some(412.4)).expect("sopra soglia");
+        assert!(motivo.contains("avvio 412 ms oltre la soglia di 400 ms"), "{motivo}");
+    }
+
+    #[test]
+    fn i_tempi_dell_avvio_partono_dalla_prima_tappa() {
+        let m = sistema::Memoria::default();
+        let un_ms = tempo::tick(1.0);
+        let tappe = [
+            sistema::Tappa { nome: "avvio", memoria: m, qpc: 1000 },
+            sistema::Tappa { nome: "finestra creata", memoria: m, qpc: 1000 + 30 * un_ms },
+            sistema::Tappa { nome: sistema::PRIMO_MENU, memoria: m, qpc: 1000 + 250 * un_ms },
+        ];
+        let tempi = tempi_tappe(&tappe);
+        assert_eq!(tempi[0], ("avvio", 0.0));
+        assert!((tempi[1].1 - 30.0).abs() < 0.01, "{tempi:?}");
+        let avvio = durata_avvio(&tappe).expect("menu presentato");
+        assert!((avvio - 250.0).abs() < 0.01, "{avvio}");
+        // Senza il primo frame del menu l'avvio non è finito.
+        assert_eq!(durata_avvio(&tappe[..2]), None);
     }
 }

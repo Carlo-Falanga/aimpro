@@ -900,8 +900,7 @@ impl App {
                 );
                 self.frame_disegnati += 1;
                 static PRIMO_MENU: std::sync::Once = std::sync::Once::new();
-                PRIMO_MENU
-                    .call_once(|| sistema::segna_memoria("primo frame del menu (caratteri e testo di egui)"));
+                PRIMO_MENU.call_once(|| sistema::segna_memoria(sistema::PRIMO_MENU));
             }
             libera_texture(g, &mut uscita.textures_delta);
         }
