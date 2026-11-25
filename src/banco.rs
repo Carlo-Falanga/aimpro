@@ -1,8 +1,12 @@
 //! Il banco di prova (`aimpro --bench`): gira da solo, misura ed esce.
 //!
 //! Fasi: menu fermo, menu col mouse che si muove, giro con vsync spento, giro con vsync acceso, giro con il limite
-//! di fps alla frequenza dello schermo e al doppio, giro col pannello F3, giro negli altri cinque scenari, riepilogo, pausa, finestra ridotta a
-//! icona. Gira senza clic di chi guarda: chiede da sé il primo piano.
+//! di fps alla frequenza dello schermo e al doppio, giro col pannello F3, giro coi suoni, giro con un clic ogni
+//! 10 ms, giro negli altri cinque scenari, riepilogo, statistiche ferme e col mouse che si muove, pausa, finestra
+//! ridotta a icona. Gira senza clic di chi guarda: chiede da sé il primo piano.
+//!
+//! Ogni fase ha le sue soglie di consumo (`Soglia`): memoria, CPU e lavoro del frame. Una fase sopra soglia esce
+//! NON VALIDA, come una fase che non ha misurato quello che dice.
 //!
 //! Nelle fasi di giro un thread simula il mouse con `SendInput` (movimento ogni millisecondo, un clic ogni
 //! 250 ms, o 10 ms nella fase dei clic fitti), **solo se la finestra di aimpro è in primo piano**: un clic simulato non deve mai finire in un altro
@@ -23,11 +27,29 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
 use crate::allocazioni;
 use crate::app::{App, Stato};
+use crate::home::Pagina;
+use crate::interfaccia::Azione;
 use crate::sistema;
 use crate::tempo;
 
 /// Il lato, in pixel, del quadrato al centro della finestra in cui si muove il cursore nella fase del menu col mouse.
 const LATO_MENU: i32 = 200;
+
+/// Le pagine della home che il banco misura da sole (la pagina Gioca è il "menu").
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PaginaBanco {
+    Libreria,
+    Statistiche,
+}
+
+impl PaginaBanco {
+    fn pagina(self) -> Pagina {
+        match self {
+            PaginaBanco::Libreria => Pagina::Libreria,
+            PaginaBanco::Statistiche => Pagina::Statistiche,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Tipo {
@@ -48,6 +70,12 @@ enum Tipo {
     Riepilogo,
     Pausa,
     Icona,
+    /// Una pagina della home (libreria o statistiche), ferma o col mouse che si muove sopra (come il menu: 60 frame
+    /// al secondo al massimo).
+    Pagina {
+        quale: PaginaBanco,
+        mouse: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,6 +83,63 @@ struct Fase {
     nome: &'static str,
     tipo: Tipo,
     secondi: f64,
+    /// Le soglie di consumo della fase (`None` solo per il riscaldamento).
+    soglia: Option<Soglia>,
+}
+
+/// Le soglie di consumo di una fase: se una misura le supera, la fase esce NON VALIDA. Servono a fermare le PR che
+/// fanno crescere i consumi senza dirlo: per alzarne una si cambia qui, con il perché nel CLAUDE.md.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Soglia {
+    /// Set di lavoro privato a fine fase (la colonna "Memoria" di Gestione attività), in MB.
+    memoria_mb: f64,
+    /// CPU del processo a cicli, in percentuale di un core (`None`: nel giro senza limite un core è pieno per scelta).
+    cpu: Option<f64>,
+    /// Mediana del lavoro del frame del giro (dalla lettura del mouse al ritorno di `present`), in ms.
+    lavoro_ms: Option<f64>,
+}
+
+/// Memoria massima in ogni fase. Misurato il 25/11 (cinque banchi): fra 57 e 64 MB in tutti gli stati.
+const MEMORIA_MB: f64 = 70.0;
+
+const fn soglia(cpu: f64) -> Option<Soglia> {
+    Some(Soglia { memoria_mb: MEMORIA_MB, cpu: Some(cpu), lavoro_ms: None })
+}
+
+const fn soglia_giro(cpu: Option<f64>, lavoro_ms: f64) -> Option<Soglia> {
+    Some(Soglia { memoria_mb: MEMORIA_MB, cpu, lavoro_ms: Some(lavoro_ms) })
+}
+
+/// Un numero con la virgola, come si scrive in italiano.
+fn virgola(x: f64, decimali: usize) -> String {
+    format!("{x:.decimali$}").replace('.', ",")
+}
+
+/// Il motivo per cui le misure di una fase superano le sue soglie, oppure `None` se stanno sotto (o uguali).
+fn oltre_soglia(s: Soglia, memoria_mb: f64, cpu: f64, lavoro_ms: Option<f64>) -> Option<String> {
+    let mut motivi = Vec::new();
+    if memoria_mb > s.memoria_mb {
+        motivi.push(format!(
+            "memoria {} MB oltre la soglia di {} MB",
+            virgola(memoria_mb, 1),
+            virgola(s.memoria_mb, 0)
+        ));
+    }
+    if let Some(max) = s.cpu
+        && cpu > max
+    {
+        motivi.push(format!("CPU {}% di un core oltre la soglia del {}%", virgola(cpu, 1), virgola(max, 0)));
+    }
+    if let (Some(max), Some(l)) = (s.lavoro_ms, lavoro_ms)
+        && l > max
+    {
+        motivi.push(format!(
+            "lavoro del frame {} ms oltre la soglia di {} ms",
+            virgola(l, 3),
+            virgola(max, 3)
+        ));
+    }
+    if motivi.is_empty() { None } else { Some(motivi.join("; ")) }
 }
 
 struct Partenza {
@@ -78,6 +163,8 @@ pub struct Banco {
     partenza: Option<Partenza>,
     uscita: PathBuf,
     testo: String,
+    /// Una riga per fase: le misure contro le soglie.
+    soglie: String,
     csv_fasi: String,
     inietta: Arc<AtomicBool>,
     /// Con `inietta`: anche i clic (solo nel giro, nel menu premerebbero i pulsanti).
@@ -124,6 +211,7 @@ impl Banco {
     pub fn new(uscita: PathBuf, secondi_giro: f64) -> Self {
         sistema::cicli_per_ms(); // la calibrazione dei cicli prima delle fasi, non durante
         let g = secondi_giro;
+        // Le soglie: misurate il 25/11 su questo PC (240 Hz) con margine; il perché di ognuna nel CLAUDE.md.
         let fasi = vec![
             Fase {
                 nome: "riscaldamento",
@@ -136,9 +224,15 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: 3.0,
+                soglia: None,
             },
-            Fase { nome: "menu fermo", tipo: Tipo::Menu, secondi: 8.0 },
-            Fase { nome: "menu, mouse in movimento", tipo: Tipo::MenuMouse, secondi: 5.0 },
+            Fase { nome: "menu fermo", tipo: Tipo::Menu, secondi: 8.0, soglia: soglia(1.0) },
+            Fase {
+                nome: "menu, mouse in movimento",
+                tipo: Tipo::MenuMouse,
+                secondi: 5.0,
+                soglia: soglia(8.0),
+            },
             Fase {
                 nome: "giro, vsync spento",
                 tipo: Tipo::Giro {
@@ -150,6 +244,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(None, 0.30),
             },
             Fase {
                 nome: "giro, vsync acceso",
@@ -162,6 +257,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(Some(13.0), 0.30),
             },
             Fase {
                 nome: "giro, vsync spento, limite = Hz schermo",
@@ -174,6 +270,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(Some(18.0), 0.30),
             },
             Fase {
                 nome: "giro, vsync spento, limite = 2 x Hz schermo",
@@ -186,6 +283,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(Some(30.0), 0.30),
             },
             Fase {
                 nome: "giro, vsync spento, pannello F3 aperto",
@@ -198,6 +296,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(None, 0.35),
             },
             Fase {
                 nome: "giro, vsync spento, suoni accesi",
@@ -210,6 +309,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(None, 0.30),
             },
             // Come "giro, vsync spento" ma con un clic ogni 10 ms: almeno mille clic in 15 secondi, per una mediana di
             // clic→present che non dipenda da qualche decina di campioni.
@@ -224,6 +324,7 @@ impl Banco {
                     clic_ms: 10,
                 },
                 secondi: g,
+                soglia: soglia_giro(None, 0.30),
             },
             // Gli altri scenari, a vsync spento senza limite: più sfere, moto, tracking.
             Fase {
@@ -237,6 +338,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(None, 0.30),
             },
             Fase {
                 nome: "giro, vsync spento, scenario filo",
@@ -249,6 +351,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(None, 0.30),
             },
             Fase {
                 nome: "giro, vsync spento, scenario guizzo",
@@ -261,6 +364,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(None, 0.30),
             },
             Fase {
                 nome: "giro, vsync spento, scenario terna",
@@ -273,6 +377,7 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(None, 0.30),
             },
             Fase {
                 nome: "giro, vsync spento, scenario sciame",
@@ -285,10 +390,35 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
+                soglia: soglia_giro(None, 0.30),
             },
-            Fase { nome: "riepilogo fermo", tipo: Tipo::Riepilogo, secondi: 5.0 },
-            Fase { nome: "pausa", tipo: Tipo::Pausa, secondi: 8.0 },
-            Fase { nome: "ridotta a icona", tipo: Tipo::Icona, secondi: 8.0 },
+            Fase { nome: "riepilogo fermo", tipo: Tipo::Riepilogo, secondi: 5.0, soglia: soglia(1.0) },
+            Fase {
+                nome: "libreria ferma",
+                tipo: Tipo::Pagina { quale: PaginaBanco::Libreria, mouse: false },
+                secondi: 5.0,
+                soglia: soglia(1.0),
+            },
+            Fase {
+                nome: "libreria, mouse in movimento",
+                tipo: Tipo::Pagina { quale: PaginaBanco::Libreria, mouse: true },
+                secondi: 5.0,
+                soglia: soglia(8.0),
+            },
+            Fase {
+                nome: "statistiche ferme",
+                tipo: Tipo::Pagina { quale: PaginaBanco::Statistiche, mouse: false },
+                secondi: 5.0,
+                soglia: soglia(1.0),
+            },
+            Fase {
+                nome: "statistiche, mouse in movimento",
+                tipo: Tipo::Pagina { quale: PaginaBanco::Statistiche, mouse: true },
+                secondi: 5.0,
+                soglia: soglia(8.0),
+            },
+            Fase { nome: "pausa", tipo: Tipo::Pausa, secondi: 8.0, soglia: soglia(1.0) },
+            Fase { nome: "ridotta a icona", tipo: Tipo::Icona, secondi: 8.0, soglia: soglia(1.0) },
         ];
         Banco {
             fasi,
@@ -296,6 +426,7 @@ impl Banco {
             partenza: None,
             uscita,
             testo: String::new(),
+            soglie: String::new(),
             csv_fasi: "fase,qpc_inizio,qpc_fine,frequenza_qpc,valida\n".to_string(),
             inietta: Arc::new(AtomicBool::new(false)),
             clic: Arc::new(AtomicBool::new(false)),
@@ -420,6 +551,8 @@ impl Banco {
                     w.set_minimized(false);
                 }
                 app.torna_al_menu();
+                // Il menu è la pagina iniziale della home.
+                app.home.pagina = Pagina::Gioca;
                 if matches!(f.tipo, Tipo::MenuMouse) {
                     // Movimenti mandati alla finestra come messaggi (sono quelli a chiedere i ridisegni del
                     // menu), senza clic e senza muovere il cursore di Windows.
@@ -452,6 +585,20 @@ impl Banco {
                 app.inizia_giro();
                 app.salta_conto();
                 app.pausa();
+            }
+            Tipo::Pagina { quale, mouse } => {
+                match quale {
+                    PaginaBanco::Statistiche => app.esegui(Azione::Statistiche),
+                    PaginaBanco::Libreria => {
+                        app.torna_al_menu();
+                        app.home.pagina = Pagina::Libreria;
+                    }
+                }
+                if mouse {
+                    // Come nel menu: movimenti mandati alla finestra come messaggi, senza clic.
+                    self.clic.store(false, Ordering::Release);
+                    self.inietta.store(true, Ordering::Release);
+                }
             }
             Tipo::Icona => {
                 app.inizia_giro();
@@ -506,10 +653,33 @@ impl Banco {
             self.non_valida = true;
             let _ = writeln!(self.note, "- {}: NON VALIDA, {}", f.nome, motivo);
         }
-        let nome =
-            if self.non_valida { format!("{} (NON VALIDA: vedi le note)", f.nome) } else { f.nome.into() };
         let nel_giro = matches!(f.tipo, Tipo::Giro { .. });
         let mem = sistema::memoria();
+        let memoria_mb = sistema::Memoria::mb(mem.privata);
+        let cpu_cicli = cpu.cicli_ms / durata_ms * 100.0;
+        let lavoro = (nel_giro && m.lavoro.n > 0).then_some(m.lavoro.mediana);
+        if let Some(s) = f.soglia {
+            let fuori = oltre_soglia(s, memoria_mb, cpu_cicli, lavoro);
+            let _ = writeln!(
+                self.soglie,
+                "| {} | {} / {} | {} | {} | {} |",
+                f.nome,
+                virgola(memoria_mb, 1),
+                virgola(s.memoria_mb, 0),
+                s.cpu.map_or("-".into(), |c| format!("{} / {}", virgola(cpu_cicli, 1), virgola(c, 0))),
+                match (s.lavoro_ms, lavoro) {
+                    (Some(max), Some(l)) => format!("{} / {}", virgola(l, 3), virgola(max, 3)),
+                    _ => "-".into(),
+                },
+                if fuori.is_some() { "oltre" } else { "sotto" },
+            );
+            if let Some(motivo) = fuori {
+                self.non_valida = true;
+                let _ = writeln!(self.note, "- {}: NON VALIDA, consumi oltre soglia: {}", f.nome, motivo);
+            }
+        }
+        let nome =
+            if self.non_valida { format!("{} (NON VALIDA: vedi le note)", f.nome) } else { f.nome.into() };
         let _ = writeln!(
             self.testo,
             "| {} | {} | {:.0} | {} | {} | {} | {} | {} | {} | {:.1}% / {:.1}% | {:.1} / {:.1} | {} | {} |",
@@ -642,7 +812,27 @@ impl Banco {
                 Some(format!("a fine fase lo stato era {:?}, non la pausa", app.stato))
             }
             Tipo::Icona if !app.ridotta => Some("la finestra non era ridotta a icona".into()),
-            Tipo::Riepilogo | Tipo::Pausa | Tipo::Icona => None,
+            Tipo::Pagina { quale, .. } if app.stato != Stato::Menu || app.home.pagina != quale.pagina() => {
+                Some(format!(
+                    "a fine fase lo stato era {:?} sulla pagina {:?}, non {:?}",
+                    app.stato,
+                    app.home.pagina,
+                    quale.pagina()
+                ))
+            }
+            Tipo::Pagina { mouse: true, .. } if !sistema::in_primo_piano(hwnd) => {
+                Some("finestra non in primo piano".into())
+            }
+            Tipo::Pagina { mouse: true, .. } if iniettati < attesi => {
+                Some(format!("mandati solo {iniettati} movimenti alla finestra su {attesi} attesi"))
+            }
+            Tipo::Pagina { mouse: true, .. } if frame == 0 => Some("la pagina non ha ridisegnato".into()),
+            Tipo::Pagina { mouse: true, .. }
+                if frame as f64 / (durata_ms / 1000.0) > app.fps_menu() * 1.05 =>
+            {
+                Some(format!("la pagina ha ridisegnato più di {:.0} volte al secondo", app.fps_menu()))
+            }
+            Tipo::Riepilogo | Tipo::Pausa | Tipo::Icona | Tipo::Pagina { .. } => None,
         }
     }
 
@@ -771,6 +961,14 @@ impl Banco {
         );
         let _ = writeln!(out, "|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         out.push_str(&self.testo);
+        let _ = writeln!(
+            out,
+            "\nConsumi contro le soglie (misura / soglia; memoria = set di lavoro privato a fine fase, CPU a cicli in \
+             % di un core, lavoro del frame = mediana): una fase oltre soglia è NON VALIDA.\n"
+        );
+        let _ = writeln!(out, "| fase | memoria MB | CPU % | lavoro del frame ms | esito |");
+        let _ = writeln!(out, "|---|---|---|---|---|");
+        out.push_str(&self.soglie);
         let _ = writeln!(out, "\nMemoria alle tappe dell'avvio, in MB (privata / impegnata):\n");
         for (tappa, m) in sistema::tappe_memoria() {
             let _ = writeln!(
@@ -790,5 +988,66 @@ impl Banco {
         let _ = std::fs::write(self.uscita.with_extension("fasi.csv"), &self.csv_fasi);
         println!("{out}");
         println!("Scritto in {}", self.uscita.display());
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    const S: Soglia = Soglia { memoria_mb: 70.0, cpu: Some(8.0), lavoro_ms: Some(0.3) };
+
+    #[test]
+    fn sotto_le_soglie_la_fase_vale() {
+        assert_eq!(oltre_soglia(S, 58.3, 4.2, Some(0.18)), None);
+        // Uguale alla soglia: vale ancora.
+        assert_eq!(oltre_soglia(S, 70.0, 8.0, Some(0.3)), None);
+    }
+
+    #[test]
+    fn la_memoria_sopra_soglia_rende_la_fase_non_valida() {
+        let motivo = oltre_soglia(S, 71.2, 4.2, Some(0.18)).expect("sopra soglia");
+        assert!(motivo.contains("memoria 71,2 MB oltre la soglia di 70 MB"), "{motivo}");
+    }
+
+    #[test]
+    fn la_cpu_sopra_soglia_rende_la_fase_non_valida() {
+        let motivo = oltre_soglia(S, 58.3, 9.5, Some(0.18)).expect("sopra soglia");
+        assert!(motivo.contains("CPU 9,5% di un core oltre la soglia del 8%"), "{motivo}");
+    }
+
+    #[test]
+    fn il_lavoro_del_frame_sopra_soglia_rende_la_fase_non_valida() {
+        let motivo = oltre_soglia(S, 58.3, 4.2, Some(0.41)).expect("sopra soglia");
+        assert!(motivo.contains("lavoro del frame 0,410 ms oltre la soglia di 0,300 ms"), "{motivo}");
+    }
+
+    #[test]
+    fn piu_soglie_superate_finiscono_tutte_nel_motivo() {
+        let motivo = oltre_soglia(S, 80.0, 20.0, Some(1.0)).expect("sopra soglia");
+        assert!(
+            motivo.contains("memoria") && motivo.contains("CPU") && motivo.contains("lavoro"),
+            "{motivo}"
+        );
+    }
+
+    #[test]
+    fn senza_soglia_di_cpu_o_di_lavoro_conta_solo_la_memoria() {
+        let s = Soglia { memoria_mb: 70.0, cpu: None, lavoro_ms: None };
+        assert_eq!(oltre_soglia(s, 60.0, 99.0, Some(5.0)), None);
+        // Fuori dal giro il lavoro del frame non si misura: senza campioni non si controlla.
+        assert_eq!(oltre_soglia(S, 60.0, 1.0, None), None);
+    }
+
+    #[test]
+    fn ogni_fase_tranne_il_riscaldamento_ha_una_soglia_di_memoria() {
+        let b = Banco::new(PathBuf::from("prova.md"), 15.0);
+        for f in &b.fasi {
+            match f.soglia {
+                Some(s) => assert!(s.memoria_mb > 0.0, "{}", f.nome),
+                None => assert_eq!(f.nome, "riscaldamento"),
+            }
+        }
+        assert!(b.fasi.iter().any(|f| f.nome.starts_with("statistiche")));
     }
 }

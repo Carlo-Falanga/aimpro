@@ -277,7 +277,7 @@ file vecchi non reggono alza `formato`.
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                      # 210 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento
+cargo test                      # 217 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
 cargo run --release             # il gioco, a schermo intero (Esc pausa, F3 pannello della latenza)
 cargo run --release -- --finestra            # in una finestra normale
 cargo run --release -- --bench --secondi 15  # il banco: misura da solo ed esce, scrive misure\bench-<ora>.md
@@ -298,6 +298,33 @@ Per provare storico e statistiche senza toccare quelli veri si avvia aimpro con 
 prova (lo storico e le impostazioni stanno lì dentro, in `aimpro\`).
 
 Il gioco col mouse vero e la sensazione al tatto li prova Carlo: i tester del browser non possono.
+
+### Soglie di consumo (dal 25/11/2026): ogni PR le rispetta
+
+Il banco controlla in ogni fase memoria, CPU e lavoro del frame contro una soglia (`Soglia` in `banco.rs`): una
+fase oltre soglia esce NON VALIDA, con la misura e la soglia nelle note, e il file del banco ha la tabella "Consumi
+contro le soglie". **Ogni PR che cambia il programma lancia il banco e lo porta con tutte le fasi valide.** Se una
+funzione nuova deve consumare di più, la soglia si alza nella stessa PR, con il perché qui sotto; una pagina o uno
+stato nuovo (home, libreria) entra nel banco con le sue fasi (ferma e col mouse sopra) e le sue soglie.
+
+Misurate su questo PC (240 Hz, schermo intero senza bordi) in cinque banchi del 25/11 (task dei consumi,
+`D:\dev\verifiche\aimpro-20261122-consumi\ricerca\banco\`); le soglie stanno circa il 40% sopra il valore più alto
+visto. CPU = processo a cicli, in percentuale di un core; lavoro del frame = mediana, dalla lettura del mouse al
+ritorno di `present`.
+
+| fase | misurato il 25/11 | soglia |
+|---|---|---|
+| ogni fase: memoria (set di lavoro privato a fine fase) | 57,6-63,3 MB | 70 MB |
+| menu fermo, riepilogo, statistiche ferme, pausa, ridotta a icona: CPU | 0,1-0,7% | 1% |
+| menu col mouse sopra: CPU | 3,7-4,6% | 8% |
+| statistiche col mouse sopra: CPU | 3,5-3,8% | 8% |
+| giro col vsync: CPU | 7,8-8,1% | 13% |
+| giro col limite pari agli Hz dello schermo: CPU | 12,5-13,0% | 18% |
+| giro col limite al doppio degli Hz: CPU | 23,2-23,9% | 30% |
+| giro senza limite: CPU | 67-70% | nessuna: un core pieno è la scelta della latenza più bassa |
+| ogni fase di giro: lavoro del frame | 0,181-0,212 ms | 0,30 ms (0,35 col pannello F3) |
+
+Su uno schermo con un'altra frequenza le soglie di CPU delle fasi col limite valgono solo come riferimento.
 
 ## Misure
 
