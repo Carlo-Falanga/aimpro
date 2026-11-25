@@ -76,17 +76,23 @@ Release compilata con `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`.
   delle sfere del suo istante; il tracking somma il tempo con il mirino su una sfera e il tasto sinistro giù, fra un
   evento del tasto e l'altro e a ogni frame.
 - `home.rs`: la home (barra Gioca, Libreria, Playlist, Statistiche, Impostazioni), la libreria con ricerca e filtri,
-  la pagina dello scenario e la pagina del primo avvio. Ogni pagina è una funzione: Statistiche e Impostazioni
-  chiamano quelle di `interfaccia.rs`, Playlist la sua in `home.rs`.
+  la pagina dello scenario e la pagina del primo avvio. Ogni pagina è una funzione: Statistiche chiama
+  `schermata_statistiche::mostra`, Impostazioni quella di `interfaccia.rs`, Playlist la sua in `home.rs`.
 - `registro.rs`: per ogni bersaglio colpito il tempo dal colpo prima (con una sfera sola, o con l'attesa di
   comparsa, dalla comparsa; pause tolte), la distanza angolare dal
   precedente (per il primo, dalla visuale di partenza) e gli overshoot (il mirino entra nella sfera e ne esce senza
   colpirla, controllato a ogni clic con la visuale del suo istante e a ogni frame dopo il movimento: un passaggio
   che entra ed esce dentro lo stesso frame non si vede, e col limite a 240 fps un frame dura 4,17 ms). Legge il giro
   solo dalla sua parte pubblica; la memoria (1024 bersagli) si prepara all'avvio, nel frame non alloca.
-- `storico.rs`, `esporta.rs`: lo storico dei giri (formato qui sotto), il record per scenario, la sessione, gli
-  ultimi giocati e i record recenti della home, e l'esportazione CSV. La pagina Statistiche sta in `interfaccia.rs`,
-  col grafico disegnato dal painter di egui.
+- `storico.rs`: lo storico dei giri (formato qui sotto), il record per scenario (solo i giri coi parametri
+  standard), gli ultimi giocati e i record recenti della home.
+- `statistiche.rs`, `schermata_statistiche.rs`: i conti delle statistiche (andamento con media mobile, giorni,
+  settimana contro settimana, punti deboli per direzione e distanza, giri migliori, dettaglio di un giro) e la
+  pagina Statistiche della home, con i grafici disegnati dal painter di egui. Si calcolano solo in quella pagina,
+  fuori dal giro, da una sintesi per giro preparata quando lo storico si legge (`Storico::carica_con`, una lettura
+  sola) o quando un giro finisce: in memoria restano pochi numeri per giro, e il dettaglio rilegge il file del
+  giro quando lo si apre. Il punteggio è `GiroSalvato::punteggio` (colpi, o percentuale del tracking al decimo);
+  record, grafici e confronti contano solo i giri coi parametri standard e la sensibilità fissa, gli altri restano nell'elenco.
 - `latenza.rs`, `misure.rs`, `banco.rs`, `allocazioni.rs`: le misure, il pannello F3 e il banco `--bench`.
 - `aggiornamento.rs`, `rete.rs`: l'aggiornamento dall'app (qui sotto).
 
@@ -252,6 +258,8 @@ velocita = 1.0
 tempo_ms = 297.44               # dal colpo prima (con una sfera sola, dalla comparsa)
 distanza_gradi = 24.78          # dal bersaglio precedente
 overshoot = 1
+orizzontale_gradi = -20.5       # spostamento dal precedente, positivo a destra (manca nei giri di prima)
+verticale_gradi = 11.0          # positivo in alto; la direzione è quella dello spostamento più lungo
 ```
 
 All'avvio un thread legge tutti i file, mentre la finestra si apre (il primo che serve lo storico, a fine giro o
@@ -264,16 +272,12 @@ zero). Uno scenario nuovo usa un suo `scenario = "<id>"` e gli stessi campi; cam
 aggiunti con un valore predefinito (`#[serde(default)]`), così i file vecchi si leggono ancora; un cambio che i
 file vecchi non reggono alza `formato`.
 
-"Esporta CSV" scrive `aimpro-giri-AAAAMMGG-hhmmss.csv` nella cartella `aimpro` dei Documenti di Windows (quella vera,
-anche se spostata, da `SHGetKnownFolderPath`), una riga per giro. Per Excel in italiano: separatore `;`, decimali
-con la virgola, data `GG/MM/AAAA hh:mm:ss`, UTF-8 con il BOM, righe chiuse da CRLF.
-
 ## Come si prova
 
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                      # 192 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, CSV, misure, tempo, aggiornamento
+cargo test                      # 210 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento
 cargo run --release             # il gioco, a schermo intero (Esc pausa, F3 pannello della latenza)
 cargo run --release -- --finestra            # in una finestra normale
 cargo run --release -- --bench --secondi 15  # il banco: misura da solo ed esce, scrive misure\bench-<ora>.md
