@@ -59,6 +59,12 @@ pub fn attesa_pulsanti(entrata: Option<Instant>, adesso: Instant) -> Duration {
     entrata.map_or(Duration::ZERO, |e| ATTESA_PULSANTI.saturating_sub(adesso.saturating_duration_since(e)))
 }
 
+/// Se Riprendi (in pausa, anche con Esc) e Rigioca (nel riepilogo) rispondono: dopo `ATTESA_PULSANTI`. Negli altri
+/// stati non si aspetta: Gioca dalla home parte subito anche se `entrata` è rimasta dal riepilogo.
+pub fn pulsanti_pronti(stato: Stato, entrata: Option<Instant>, adesso: Instant) -> bool {
+    !matches!(stato, Stato::Pausa | Stato::Riepilogo(_)) || attesa_pulsanti(entrata, adesso).is_zero()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Stato {
     Menu,
@@ -466,7 +472,7 @@ impl App {
     }
 
     pub fn riprendi(&mut self) {
-        if self.stato != Stato::Pausa || !attesa_pulsanti(self.entrata, Instant::now()).is_zero() {
+        if self.stato != Stato::Pausa || !pulsanti_pronti(self.stato, self.entrata, Instant::now()) {
             return;
         }
         self.ingresso.imposta_attivo(true);
@@ -944,9 +950,7 @@ impl App {
             }
             Azione::Inizia => {
                 // Rigioca dal riepilogo risponde solo dopo l'attesa (il pulsante è spento, qui si ricontrolla).
-                if !(matches!(self.stato, Stato::Riepilogo(_))
-                    && !attesa_pulsanti(self.entrata, Instant::now()).is_zero())
-                {
+                if pulsanti_pronti(self.stato, self.entrata, Instant::now()) {
                     self.inizia_giro();
                 }
             }
@@ -1203,5 +1207,30 @@ impl ApplicationHandler for App {
                 ControlFlow::Wait
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn riprendi_e_rigioca_aspettano_400_ms_il_menu_no() {
+        let e = Instant::now();
+        let ms = |n| e + Duration::from_millis(n);
+        let riepilogo = Stato::Riepilogo(Riepilogo {
+            colpi: 0,
+            errori: 0,
+            precisione: None,
+            tempo_medio_ms: None,
+            tracking: None,
+        });
+        for stato in [Stato::Pausa, riepilogo] {
+            assert!(!pulsanti_pronti(stato, Some(e), e), "{stato:?}");
+            assert!(!pulsanti_pronti(stato, Some(e), ms(399)), "{stato:?}");
+            assert!(pulsanti_pronti(stato, Some(e), ms(400)), "{stato:?}");
+        }
+        // Dalla home Gioca parte subito, anche con l'istante rimasto dal riepilogo.
+        assert!(pulsanti_pronti(Stato::Menu, Some(e), e));
     }
 }
