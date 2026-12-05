@@ -106,7 +106,9 @@ struct Soglia {
 /// Memoria massima in ogni fase. Misurato il 25/11 (cinque banchi): fra 57 e 64 MB in tutti gli stati.
 const MEMORIA_MB: f64 = 70.0;
 
-/// Tempo massimo dall'inizio di `main` al primo frame del menu (provvisorio: si fissa con le misure).
+/// Tempo massimo dalla creazione del processo al primo frame del menu. Misurato il 05/12 (`aimpro --avvio`, 12 avvii
+/// a cache calda e uno di una copia nuova): 477-486 ms, 706 al primo avvio; la fase del banco 580 ms. La soglia
+/// sta circa il 40% sopra il primo avvio.
 const AVVIO_MS: f64 = 1000.0;
 
 const fn soglia(cpu: f64) -> Option<Soglia> {
@@ -164,6 +166,18 @@ fn oltre_soglia(
 fn tempi_tappe(tappe: &[sistema::Tappa]) -> Vec<(&'static str, f64)> {
     let Some(inizio) = tappe.first().map(|t| t.qpc) else { return Vec::new() };
     tappe.iter().map(|t| (t.nome, tempo::ms(t.qpc - inizio))).collect()
+}
+
+/// La frequenza dello schermo su cui sono state misurate le soglie di CPU delle fasi col limite di fps.
+const HZ_SOGLIE: f64 = 240.0;
+
+/// Le soglie di CPU delle fasi col limite (un multiplo degli Hz dello schermo) valgono solo vicino a `HZ_SOGLIE`: con
+/// un'altra frequenza il lavoro per secondo cambia, e la CPU si scrive senza confronto.
+fn soglia_cpu_vale(tipo: &Tipo, hz_schermo: f64) -> bool {
+    match tipo {
+        Tipo::Giro { limite_per_hz, .. } if *limite_per_hz > 0.0 => (hz_schermo - HZ_SOGLIE).abs() <= 5.0,
+        _ => true,
+    }
 }
 
 /// Dall'inizio di `main` al primo frame del menu presentato, in ms (`None` se non c'è ancora stato).
@@ -535,6 +549,14 @@ impl Banco {
                 let mut passo: i64 = 0;
                 let mut centro_menu = None;
                 while !fine.load(Ordering::Acquire) {
+                    if !sistema::menu_presentato() {
+                        // Prima del primo frame del menu niente misure: la prima lettura della CPU calibra i cicli
+                        // (60 ms di un core), e starebbe dentro il tempo dell'avvio che la fase "avvio" misura.
+                        fermo.store(true, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        prossimo = tempo::qpc();
+                        continue;
+                    }
                     let c = sistema::cpu_thread();
                     cpu[0].store(c.tempo_ms.to_bits(), Ordering::Release);
                     cpu[1].store(c.cicli_ms.to_bits(), Ordering::Release);
@@ -608,12 +630,13 @@ impl Banco {
             app.mostra_pannello(false);
         }
         app.imposta_suoni_banco(matches!(f.tipo, Tipo::Giro { suoni: true, .. }));
+        if !matches!(f.tipo, Tipo::Avvio) {
+            // La calibrazione dei cicli (60 ms di un core, una volta sola) dopo l'avvio, che è già finito col primo frame
+            // del menu: dentro starebbe nel tempo misurato. Qui viene prima di tutte le fasi che misurano la CPU.
+            sistema::cicli_per_ms();
+        }
         match f.tipo {
-            Tipo::Avvio => {
-                // La calibrazione dei cicli qui e non in `Banco::new`: lì starebbe dentro il tempo dell'avvio
-                // (60 ms), qui viene prima di tutte le fasi che misurano la CPU.
-                sistema::cicli_per_ms();
-            }
+            Tipo::Avvio => {}
             Tipo::Menu | Tipo::MenuMouse => {
                 if let Some(w) = &app.finestra {
                     w.set_minimized(false);
@@ -656,7 +679,11 @@ impl Banco {
             }
             Tipo::Pagina { quale, mouse } => {
                 match quale {
-                    PaginaBanco::Statistiche => app.esegui(Azione::Statistiche),
+                    PaginaBanco::Statistiche => {
+                        // Una pagina con giri, grafici e punti deboli da disegnare, non una pagina vuota.
+                        app.prepara_statistiche_banco();
+                        app.esegui(Azione::Statistiche);
+                    }
                     PaginaBanco::Libreria => {
                         app.torna_al_menu();
                         app.home.pagina = Pagina::Libreria;
@@ -726,9 +753,16 @@ impl Banco {
         let memoria_mb = sistema::Memoria::mb(mem.privata);
         let cpu_cicli = cpu.cicli_ms / durata_ms * 100.0;
         let lavoro = (nel_giro && m.lavoro.n > 0).then_some(m.lavoro.mediana);
-        let avvio =
-            if matches!(f.tipo, Tipo::Avvio) { durata_avvio(&sistema::tappe_memoria()) } else { None };
-        if let Some(s) = f.soglia {
+        // L'avvio dalla creazione del processo (caricamento dell'.exe e delle DLL compresi), come nel file di --avvio.
+        let avvio = if matches!(f.tipo, Tipo::Avvio) {
+            durata_avvio(&sistema::tappe_memoria()).map(|d| sistema::prima_di_main_ms() + d)
+        } else {
+            None
+        };
+        if let Some(mut s) = f.soglia {
+            if !soglia_cpu_vale(&f.tipo, app.hz_schermo) {
+                s.cpu = None;
+            }
             let fuori = oltre_soglia(s, memoria_mb, cpu_cicli, lavoro, avvio);
             let _ = writeln!(
                 self.soglie,
@@ -1046,7 +1080,7 @@ impl Banco {
         let _ = writeln!(
             out,
             "\nConsumi contro le soglie (misura / soglia; memoria = set di lavoro privato a fine fase, CPU a cicli in \
-             % di un core, lavoro del frame = mediana, avvio = dall'inizio di main al primo frame del menu \
+             % di un core, lavoro del frame = mediana, avvio = dalla creazione del processo al primo frame del menu \
              presentato): una fase oltre soglia è NON VALIDA.\n"
         );
         let _ = writeln!(out, "| fase | memoria MB | CPU % | lavoro del frame ms | avvio ms | esito |");
@@ -1089,6 +1123,25 @@ mod test {
     use super::*;
 
     const S: Soglia = Soglia { memoria_mb: 70.0, cpu: Some(8.0), lavoro_ms: Some(0.3), avvio_ms: None };
+
+    #[test]
+    fn le_soglie_di_cpu_col_limite_valgono_solo_a_240_hz() {
+        let giro = |limite_per_hz| Tipo::Giro {
+            vsync: false,
+            limite_per_hz,
+            pannello: false,
+            suoni: false,
+            scenario: "scatto",
+            clic_ms: 250,
+        };
+        assert!(soglia_cpu_vale(&giro(2.0), 240.0));
+        assert!(soglia_cpu_vale(&giro(1.0), 239.76));
+        assert!(!soglia_cpu_vale(&giro(2.0), 360.0));
+        assert!(!soglia_cpu_vale(&giro(1.0), 144.0));
+        // Senza limite e fuori dal giro la soglia vale sempre.
+        assert!(soglia_cpu_vale(&giro(0.0), 360.0));
+        assert!(soglia_cpu_vale(&Tipo::Menu, 360.0));
+    }
 
     #[test]
     fn sotto_le_soglie_la_fase_vale() {

@@ -365,6 +365,19 @@ impl App {
         self.prossimo_ridisegno = Some(self.prossimo_ridisegno.map_or(ora, |t| t.min(ora)));
     }
 
+    /// Col banco: le statistiche di giri sintetici di scatto in memoria (lo storico del banco è vuoto e non si scrive),
+    /// così le fasi delle statistiche misurano una pagina piena; la pagina si apre su scatto, qualunque scenario abbia
+    /// giocato l'ultima fase.
+    pub fn prepara_statistiche_banco(&mut self) {
+        if !self.col_banco {
+            return;
+        }
+        self.scegli_scenario(storico::SCATTO);
+        if self.statistiche.conta_per_scenario().is_empty() {
+            self.statistiche = Statistiche::del_banco(storico::SCATTO, storico::istante_ms());
+        }
+    }
+
     /// Quanti frame al secondo, al massimo, fuori dal giro: 60 (scelta di Carlo, 22/11), o la frequenza dello
     /// schermo se è più bassa. Il menu non è il giro: più frame consumano CPU senza servire a niente.
     pub fn fps_menu(&self) -> f64 {

@@ -277,10 +277,11 @@ file vecchi non reggono alza `formato`.
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                      # 219 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
+cargo test                      # 221 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
 cargo run --release             # il gioco, a schermo intero (Esc pausa, F3 pannello della latenza)
 cargo run --release -- --finestra            # in una finestra normale
 cargo run --release -- --bench --secondi 15  # il banco: misura da solo ed esce, scrive misure\bench-<ora>.md
+cargo run --release -- --avvio avvio.csv     # misura un avvio: esce al primo frame del menu, aggiunge una riga al CSV
 ```
 
 Il banco prende lo schermo intero per circa due minuti e simula il mouse con `SendInput` solo quando aimpro è in
@@ -293,6 +294,18 @@ dopo la task dell'aspetto (`verifiche\aimpro-20261122-aspetto\banco\prima-2.md` 
 vecchio nel giro a vsync spento 0,33 / 0,65 ms prima e 0,33 / 0,60 dopo (mediana / 99°), coi suoni accesi
 0,31 / 0,50; 0 allocazioni di aimpro nel frame in tutte le fasi. Accanto al file dei risultati
 scrive `*.fasi.csv` con gli istanti QPC di ogni fase, per tagliare il CSV di PresentMon sulle stesse fasi.
+
+Le pagine della home hanno le loro fasi, ferme e col mouse sopra: il menu (la pagina Gioca), la libreria e le
+statistiche. Nelle statistiche il banco apre scatto e carica in memoria 300 giri sintetici negli ultimi 30 giorni (lo
+storico del banco è vuoto e non si scrive), così la pagina che si misura ha grafici, elenco e punti deboli.
+
+La prima fase è "avvio": dalla creazione del processo al primo frame del menu presentato, con le tappe in mezzo
+(file del banco). `aimpro --avvio <csv>` misura invece l'avvio vero (con lo storico, gli scenari dell'utente e il
+controllo degli aggiornamenti) ed esce al primo frame del menu; `verifiche\aimpro-20261122-consumi\ricerca\avvii.ps1`
+lo lancia una volta su una copia nuova dell'.exe e 12 volte a cache calda, `avvii.py` fa mediana e massimo per tappa.
+Il 05/12/2026 su questo PC: 477 ms di mediana (massimo 486) a cache calda e 706 ms al primo avvio; da solo, l'avvio
+di DirectX 12 nei driver ne prende circa 207 (wgpu apre un dispositivo su ogni scheda per sceglierne una), il primo
+frame del menu con i caratteri di egui 123, la finestra 31.
 
 Per provare storico e statistiche senza toccare quelli veri si avvia aimpro con `APPDATA` puntato a una cartella di
 prova (lo storico e le impostazioni stanno lì dentro, in `aimpro\`).
@@ -314,17 +327,22 @@ ritorno di `present`.
 
 | fase | misurato il 25/11 | soglia |
 |---|---|---|
-| ogni fase: memoria (set di lavoro privato a fine fase) | 57,6-63,3 MB | 70 MB |
-| menu fermo, riepilogo, statistiche ferme, pausa, ridotta a icona: CPU | 0,1-0,7% | 1% |
+| ogni fase: memoria (set di lavoro privato a fine fase) | 57,6-63,3 MB; il 05/12 53,6-65,1 MB, il massimo con le statistiche piene | 70 MB |
+| avvio, dalla creazione del processo al primo frame del menu | fase del banco 580 ms; `--avvio` 477-486 ms a cache calda, 706 al primo avvio (05/12) | 1000 ms, circa il 40% sopra il primo avvio |
+| menu fermo, riepilogo, libreria ferma, statistiche ferme, pausa, ridotta a icona: CPU | 0,1-0,7% | 1% |
 | menu col mouse sopra: CPU | 3,7-4,6% | 8% |
-| statistiche col mouse sopra: CPU | 3,5-3,8% | 8% |
+| libreria col mouse sopra: CPU | 4,9% (05/12) | 8% |
+| statistiche col mouse sopra: CPU | 3,5-4,2% | 8% |
 | giro col vsync: CPU | 7,8-8,1% | 13% |
 | giro col limite pari agli Hz dello schermo: CPU | 12,5-13,0% | 18% |
 | giro col limite al doppio degli Hz: CPU | 23,2-23,9% | 30% |
 | giro senza limite: CPU | 67-70% | nessuna: un core pieno è la scelta della latenza più bassa |
-| ogni fase di giro: lavoro del frame | 0,181-0,212 ms | 0,30 ms (0,35 col pannello F3) |
+| ogni fase di giro (anche suoni, clic fitti e gli altri cinque scenari): lavoro del frame | 0,181-0,212 ms | 0,30 ms (0,35 col pannello F3) |
 
-Su uno schermo con un'altra frequenza le soglie di CPU delle fasi col limite valgono solo come riferimento.
+Le soglie di CPU delle fasi col limite valgono solo a 240 Hz (±5), dove sono state misurate: su uno schermo con
+un'altra frequenza il banco scrive la CPU di quelle fasi senza confronto e non le rende NON VALIDE per la CPU.
+Banco del 05/12/2026 sul codice di questa tabella: tutte le fasi valide e sotto soglia
+(`verifiche\aimpro-20261122-consumi\soglie-0512\`).
 
 ## Misure
 
