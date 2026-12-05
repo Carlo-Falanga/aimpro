@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX2};
+use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentProcess, GetCurrentThread, GetCurrentThreadId, GetProcessTimes,
     GetThreadTimes,
@@ -139,21 +140,76 @@ pub fn memoria() -> Memoria {
     Memoria { privata: m.PrivateWorkingSetSize, impegnata: m.PrivateUsage }
 }
 
-/// Le tappe dell'avvio con la memoria del processo in quel momento: il banco le riporta, per vedere da dove viene
-/// la memoria (finestra, DirectX 12, swapchain, egui...).
-static TAPPE: std::sync::Mutex<Vec<(&'static str, Memoria)>> = std::sync::Mutex::new(Vec::new());
+/// Una tappa dell'avvio: la memoria del processo e l'istante QPC in quel momento.
+#[derive(Clone, Copy, Debug)]
+pub struct Tappa {
+    pub nome: &'static str,
+    pub memoria: Memoria,
+    pub qpc: i64,
+}
+
+/// Il nome della tappa che chiude l'avvio: il primo frame del menu presentato.
+pub const PRIMO_MENU: &str = "primo frame del menu (caratteri e testo di egui)";
+
+/// Le tappe dell'avvio, con memoria e istante: il banco le riporta, per vedere da dove vengono la memoria e il tempo
+/// dell'avvio (finestra, DirectX 12, swapchain, shader, egui...).
+static TAPPE: std::sync::Mutex<Vec<Tappa>> = std::sync::Mutex::new(Vec::new());
+
+/// Il primo frame del menu è stato presentato.
+static MENU_PRESENTATO: AtomicBool = AtomicBool::new(false);
+
+/// Millisecondi fra la creazione del processo e l'inizio di `main` (caricamento dell'.exe e delle DLL).
+static PRIMA_DI_MAIN: OnceLock<f64> = OnceLock::new();
+
+/// Con `--avvio <file>`: dove scrivere i tempi dell'avvio prima di uscire, appena presentato il primo frame del menu.
+pub static SOLO_AVVIO: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// La prima cosa di `main`: il tempo passato dalla creazione del processo e la tappa "avvio".
+pub fn segna_avvio() {
+    let _ = PRIMA_DI_MAIN.set(ms_dalla_creazione_del_processo());
+    segna_memoria("avvio");
+}
+
+fn ms_dalla_creazione_del_processo() -> f64 {
+    let (mut c, mut e, mut k, mut u) =
+        (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    // SAFETY: pseudo-handle del processo corrente e puntatori validi.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) }.is_err() {
+        return 0.0;
+    }
+    // SAFETY: nessun parametro; restituisce l'ora di sistema con la precisione più alta.
+    let ora = unsafe { GetSystemTimePreciseAsFileTime() };
+    in_ms(ora) - in_ms(c)
+}
+
+/// Millisecondi fra la creazione del processo e `main` (0 se non misurati).
+pub fn prima_di_main_ms() -> f64 {
+    PRIMA_DI_MAIN.get().copied().unwrap_or(0.0)
+}
 
 /// Segna una tappa dell'avvio. Alloca: solo fuori dal ciclo dei frame.
 pub fn segna_memoria(tappa: &'static str) {
-    let m = memoria();
-    if let Ok(mut t) = TAPPE.lock() {
-        t.push((tappa, m));
+    let t = Tappa { nome: tappa, memoria: memoria(), qpc: tempo::qpc() };
+    if let Ok(mut v) = TAPPE.lock() {
+        v.push(t);
+    }
+    if tappa == PRIMO_MENU {
+        MENU_PRESENTATO.store(true, Ordering::Release);
+        if let Some(file) = SOLO_AVVIO.get() {
+            crate::banco::scrivi_avvio(file);
+            std::process::exit(0);
+        }
     }
 }
 
 /// Le tappe segnate finora.
-pub fn tappe_memoria() -> Vec<(&'static str, Memoria)> {
+pub fn tappe_memoria() -> Vec<Tappa> {
     TAPPE.lock().map(|t| t.clone()).unwrap_or_default()
+}
+
+/// Il primo frame del menu è già stato presentato?
+pub fn menu_presentato() -> bool {
+    MENU_PRESENTATO.load(Ordering::Acquire)
 }
 
 /// La finestra `hwnd` è quella in primo piano?

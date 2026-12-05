@@ -3,6 +3,7 @@
 //! `aimpro`            il gioco
 //! `aimpro --bench`    il banco di prova: misura da solo ed esce (`--secondi N` per fase di giro, `--uscita file`)
 //! `--finestra`        in una finestra normale invece che a schermo intero (per le prove)
+//! `--avvio file`      esce appena presentato il primo frame del menu e aggiunge al file i tempi dell'avvio
 
 // In release niente finestra della console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -68,7 +69,10 @@ fn argomento(nome: &str) -> Option<String> {
 }
 
 fn main() {
-    sistema::segna_memoria("avvio");
+    sistema::segna_avvio();
+    if let Some(file) = argomento("--avvio") {
+        let _ = sistema::SOLO_AVVIO.set(PathBuf::from(file));
+    }
     let _ = log::set_logger(&REGISTRO).map(|()| log::set_max_level(log::LevelFilter::Warn));
     let col_banco = std::env::args().any(|a| a == "--bench");
     // Un panic finisce in errore.txt e in una finestra di messaggio: senza console non lo vedrebbe nessuno.

@@ -273,6 +273,26 @@ impl Periodo {
     }
 }
 
+/// Quanti giri sintetici ha la pagina Statistiche nel banco.
+const GIRI_DEL_BANCO: usize = 300;
+
+/// "AAAA-MM-GG hh:mm:ss" in UTC da millisecondi dal 1970 (solo per i giri sintetici del banco).
+fn data_utc(ms: i64) -> String {
+    let giorni = ms.div_euclid(GIORNO_MS);
+    let s = ms.rem_euclid(GIORNO_MS) / 1000;
+    // Da giorni dal 1970 a data civile (H. Hinnant, "chrono-compatible low-level date algorithms").
+    let z = giorni + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let giorno = doy - (153 * mp + 2) / 5 + 1;
+    let mese = if mp < 10 { mp + 3 } else { mp - 9 };
+    let anno = yoe + era * 400 + i64::from(mese <= 2);
+    format!("{anno:04}-{mese:02}-{giorno:02} {:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
 /// Tutte le sintesi, dalla più vecchia alla più recente.
 #[derive(Debug, Default)]
 pub struct Statistiche {
@@ -285,6 +305,59 @@ impl Statistiche {
     /// Dalle sintesi lette dallo storico, in qualunque ordine.
     pub fn da_sintesi(mut giri: Vec<Sintesi>) -> Self {
         giri.sort_by_key(|g| g.istante_ms);
+        Statistiche { giri, versione: 0 }
+    }
+
+    /// Per il banco: `GIRI_DEL_BANCO` giri sintetici di `scenario` negli ultimi 30 giorni, con 40 bersagli ciascuno
+    /// in tutte le direzioni e distanze. Sempre gli stessi numeri, così ogni banco disegna la stessa pagina.
+    pub fn del_banco(scenario: &str, adesso_ms: i64) -> Self {
+        let mut seme: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut caso = move || {
+            // xorshift64: niente dipendenze, abbastanza per numeri di prova.
+            seme ^= seme << 13;
+            seme ^= seme >> 7;
+            seme ^= seme << 17;
+            (seme >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let giri = (0..GIRI_DEL_BANCO)
+            .map(|i| {
+                let istante_ms =
+                    adesso_ms - (GIRI_DEL_BANCO - i) as i64 * 30 * GIORNO_MS / GIRI_DEL_BANCO as i64;
+                let bersagli: Vec<Bersaglio> = (0..40)
+                    .map(|_| {
+                        let angolo = caso() * std::f64::consts::TAU;
+                        let distanza = 5.0 + caso() * 60.0;
+                        Bersaglio {
+                            tempo_ms: 350.0 + distanza * 6.0 + caso() * 200.0,
+                            distanza_gradi: distanza,
+                            overshoot: u32::from(caso() < 0.2),
+                            orizzontale_gradi: Some(distanza * angolo.cos()),
+                            verticale_gradi: Some(distanza * angolo.sin()),
+                        }
+                    })
+                    .collect();
+                let colpi = bersagli.len() as u32;
+                let errori = (caso() * 6.0) as u32;
+                let tempo: f64 = bersagli.iter().map(|b| b.tempo_ms).sum();
+                Sintesi {
+                    scenario: scenario.to_string(),
+                    data: data_utc(istante_ms),
+                    istante_ms,
+                    punteggio: f64::from(colpi),
+                    tracking: false,
+                    standard: i % 10 != 0,
+                    parametri: (i % 10 == 0).then(|| "150% / 100%".to_string()),
+                    colpi,
+                    errori,
+                    precisione: Some(f64::from(colpi) / f64::from(colpi + errori)),
+                    tempo_medio_ms: Some(tempo / f64::from(colpi)),
+                    overshoot: bersagli.iter().map(|b| b.overshoot).sum(),
+                    sensibilita: "CS2 1.25".to_string(),
+                    gruppi: Gruppi::da_bersagli(&bersagli),
+                    percorso: None,
+                }
+            })
+            .collect();
         Statistiche { giri, versione: 0 }
     }
 
@@ -556,6 +629,24 @@ mod test {
         let mut g = giro_di_prova(punteggio, istante_ms);
         g.data = data.to_string();
         Sintesi::da_giro(&g, None)
+    }
+
+    #[test]
+    fn le_statistiche_del_banco_hanno_giri_in_tutte_le_schede() {
+        // 05/12/2026 12:00 UTC.
+        let adesso = 1_796_472_000_000;
+        assert_eq!(data_utc(adesso), "2026-12-05 12:00:00");
+        assert_eq!(data_utc(0), "1970-01-01 00:00:00");
+        assert_eq!(data_utc(951_782_400_000), "2000-02-29 00:00:00");
+        let s = Statistiche::del_banco("scatto", adesso);
+        assert_eq!(s.conta_per_scenario(), vec![("scatto".to_string(), GIRI_DEL_BANCO)]);
+        let ultimo = s.giro(GIRI_DEL_BANCO - 1);
+        assert!(ultimo.istante_ms < adesso && ultimo.istante_ms > adesso - GIORNO_MS);
+        let giri: Vec<&Sintesi> = (0..GIRI_DEL_BANCO).map(|i| s.giro(i)).collect();
+        let p = punti_deboli(&giri);
+        assert!(p.migliori.is_some(), "confronto coi giri migliori");
+        assert!(p.gruppi.tutti().colpi > 0);
+        assert!(giri.iter().any(|g| !g.standard), "anche giri coi parametri cambiati");
     }
 
     #[test]
