@@ -9,6 +9,8 @@ use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use crate::config::Config;
 use crate::interfaccia::{self, ACCENTO, AVVISO, Azione, InfoMenu, TENUE, pulsante, valore};
 use crate::scenari::{Categoria, Difficolta, Scenario};
+use crate::schermata_statistiche::{self, Vista};
+use crate::statistiche::Statistiche;
 use crate::storico::{GiroSalvato, Storico};
 
 /// Le pagine della home.
@@ -101,7 +103,10 @@ pub struct InfoHome<'a> {
     pub menu: InfoMenu<'a>,
     /// `None` finché il thread dello storico non ha finito (la pagina Gioca lo dice e aspetta).
     pub storico: Option<&'a Storico>,
-    pub esportato: Option<&'a str>,
+    /// Le sintesi dei giri per la pagina Statistiche, e gli istanti per i periodi e la sessione.
+    pub statistiche: &'a Statistiche,
+    pub adesso_ms: i64,
+    pub avvio_ms: i64,
 }
 
 const SFONDO_BARRA: Color32 = Color32::from_rgb(17, 18, 20);
@@ -129,13 +134,7 @@ fn sezione(ui: &mut Ui, titolo: &str) {
 }
 
 /// La home intera: la barra a sinistra e la pagina a destra.
-pub fn home(
-    ui: &mut Ui,
-    h: &mut Home,
-    c: &mut Config,
-    scelta_statistiche: &mut String,
-    info: &InfoHome,
-) -> Azione {
+pub fn home(ui: &mut Ui, h: &mut Home, c: &mut Config, vista: &mut Vista, info: &InfoHome) -> Azione {
     let mut azione = Azione::Nessuna;
     egui::Panel::left("barra")
         .exact_size(220.0)
@@ -154,7 +153,8 @@ pub fn home(
                     .clicked()
                 {
                     if p == Pagina::Statistiche {
-                        *scelta_statistiche = c.scenario.clone();
+                        vista.scenario = c.scenario.clone();
+                        vista.dettaglio = None;
                     }
                     h.pagina = p;
                 }
@@ -172,9 +172,15 @@ pub fn home(
             let a = if pagina == Pagina::Statistiche {
                 // Le statistiche hanno il loro elenco che scorre: niente seconda barra di scorrimento.
                 match info.storico {
-                    Some(s) => {
-                        interfaccia::statistiche(ui, s, info.menu.scenari, scelta_statistiche, info.esportato)
-                    }
+                    Some(s) => schermata_statistiche::mostra(
+                        ui,
+                        vista,
+                        info.statistiche,
+                        info.menu.scenari,
+                        s.saltati,
+                        info.adesso_ms,
+                        info.avvio_ms,
+                    ),
                     None => attesa_storico(ui),
                 }
             } else {
@@ -185,7 +191,7 @@ pub fn home(
                         match &pagina {
                             Pagina::Gioca => gioca(ui, h, c, info),
                             Pagina::Libreria => libreria(ui, h, c, info),
-                            Pagina::Scenario(id) => scenario(ui, h, c, id, scelta_statistiche, info),
+                            Pagina::Scenario(id) => scenario(ui, h, c, id, vista, info),
                             Pagina::Playlist => playlist(ui),
                             Pagina::Impostazioni => interfaccia::impostazioni(ui, c, &info.menu),
                             Pagina::Statistiche => Azione::Nessuna,
@@ -447,7 +453,7 @@ fn scenario(
     h: &mut Home,
     c: &mut Config,
     id: &str,
-    scelta_statistiche: &mut String,
+    vista: &mut Vista,
     info: &InfoHome,
 ) -> Azione {
     let mut azione = Azione::Nessuna;
@@ -498,7 +504,8 @@ fn scenario(
             .add(egui::Button::new(RichText::new("Statistiche").size(16.0)).min_size(egui::vec2(140.0, 38.0)))
             .clicked()
         {
-            *scelta_statistiche = s.id.clone();
+            vista.scenario = s.id.clone();
+            vista.dettaglio = None;
             h.pagina = Pagina::Statistiche;
         }
     });

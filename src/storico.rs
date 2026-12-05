@@ -1,5 +1,5 @@
 //! Lo storico dei giri: un file TOML per giro in `%APPDATA%\aimpro\storico\`, scritto a giro finito (fuori dal
-//! frame), e i conti che ne vengono: record per scenario, sessione, ultimi giri.
+//! frame), e il record per scenario. Le altre statistiche stanno in `statistiche.rs`.
 //!
 //! Il formato (versione `FORMATO`) è descritto nel `CLAUDE.md` del repo: scenari e playlist ci si appoggiano.
 //! Un file che non si legge, o di un formato più nuovo, si salta e si conta: l'avvio non si ferma.
@@ -246,16 +246,6 @@ impl Confronto {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sessione {
-    /// I giri coi parametri standard da quando è partito aimpro.
-    pub giri: usize,
-    pub media: Option<f64>,
-    pub migliore: Option<f64>,
-    /// I giri coi parametri cambiati da quando è partito aimpro (non entrano in media e migliore).
-    pub cambiati: usize,
-}
-
 fn massimo(v: impl Iterator<Item = f64>) -> Option<f64> {
     v.fold(None, |m, x| Some(m.map_or(x, |m: f64| m.max(x))))
 }
@@ -266,8 +256,6 @@ pub struct Storico {
     giri: Vec<GiroSalvato>,
     /// File trovati e non letti (rovinati, o di un formato più nuovo).
     pub saltati: u32,
-    /// Quando è partito aimpro: i giri da qui in poi sono la sessione.
-    avvio_ms: i64,
 }
 
 /// `%APPDATA%\aimpro\storico`, accanto alle impostazioni.
@@ -276,7 +264,8 @@ pub fn cartella_predefinita() -> PathBuf {
     config.parent().map_or_else(|| PathBuf::from("storico"), |p| p.join("storico"))
 }
 
-fn leggi(percorso: &Path) -> Option<GiroSalvato> {
+/// Un giro intero dal suo file; `None` se non si legge o è di un formato più nuovo.
+pub fn leggi(percorso: &Path) -> Option<GiroSalvato> {
     let testo = std::fs::read_to_string(percorso).ok()?;
     let g: GiroSalvato = toml::from_str(&testo).ok()?;
     (g.formato >= 1 && g.formato <= FORMATO && !g.scenario.is_empty()).then_some(g)
@@ -284,12 +273,19 @@ fn leggi(percorso: &Path) -> Option<GiroSalvato> {
 
 impl Storico {
     /// Uno storico senza giri e senza cartella, che non scrive niente (per il banco).
-    pub fn vuoto(avvio_ms: i64) -> Self {
-        Storico { cartella: PathBuf::new(), giri: Vec::new(), saltati: 0, avvio_ms }
+    pub fn vuoto() -> Self {
+        Storico { cartella: PathBuf::new(), giri: Vec::new(), saltati: 0 }
     }
 
-    /// Legge tutti i giri della cartella. Una cartella che non c'è è uno storico vuoto.
-    pub fn carica(cartella: PathBuf, avvio_ms: i64) -> Self {
+    /// Legge tutti i giri della cartella. Una cartella che non c'è è uno storico vuoto. L'app usa `carica_con`.
+    #[cfg(test)]
+    pub fn carica(cartella: PathBuf) -> Self {
+        Self::carica_con(cartella, |_, _| {})
+    }
+
+    /// Come `carica`, e passa a `ogni_giro` ogni giro letto, con i bersagli e il suo file, prima che i bersagli si
+    /// tolgano dalla memoria (le statistiche ne tengono la sintesi).
+    pub fn carica_con(cartella: PathBuf, mut ogni_giro: impl FnMut(&GiroSalvato, &Path)) -> Self {
         let mut giri = Vec::new();
         let mut saltati = 0;
         if let Ok(voci) = std::fs::read_dir(&cartella) {
@@ -300,6 +296,7 @@ impl Storico {
                 }
                 match leggi(&p) {
                     Some(mut g) => {
+                        ogni_giro(&g, &p);
                         g.bersagli = Vec::new();
                         giri.push(g);
                     }
@@ -308,9 +305,10 @@ impl Storico {
             }
         }
         giri.sort_by_key(|g| g.istante_ms);
-        Storico { cartella, giri, saltati, avvio_ms }
+        Storico { cartella, giri, saltati }
     }
 
+    #[cfg(test)]
     pub fn giri(&self) -> &[GiroSalvato] {
         &self.giri
     }
@@ -322,18 +320,6 @@ impl Storico {
     /// Il record dello scenario: il punteggio del giro migliore coi parametri standard.
     pub fn record(&self, scenario: &str) -> Option<f64> {
         massimo(self.giri_di(scenario).filter(|g| g.standard()).map(GiroSalvato::punteggio))
-    }
-
-    /// I giri dello scenario da quando è partito aimpro.
-    pub fn sessione(&self, scenario: &str) -> Sessione {
-        let di_sessione = || self.giri_di(scenario).filter(|g| g.istante_ms >= self.avvio_ms);
-        let punti: Vec<f64> = di_sessione().filter(|g| g.standard()).map(GiroSalvato::punteggio).collect();
-        Sessione {
-            giri: punti.len(),
-            media: (!punti.is_empty()).then(|| punti.iter().sum::<f64>() / punti.len() as f64),
-            migliore: massimo(punti.iter().copied()),
-            cambiati: di_sessione().filter(|g| !g.standard()).count(),
-        }
     }
 
     /// Gli id degli ultimi scenari giocati, dal più recente, senza ripetizioni (per la home).
@@ -439,8 +425,20 @@ pub mod test {
             impostazioni: Impostazioni::da_config(&Config::default()),
             parametri: Parametri::STANDARD,
             bersagli: vec![
-                Bersaglio { tempo_ms: 640.5, distanza_gradi: 23.25, overshoot: 1 },
-                Bersaglio { tempo_ms: 764.0, distanza_gradi: 31.0, overshoot: 0 },
+                Bersaglio {
+                    tempo_ms: 640.5,
+                    distanza_gradi: 23.25,
+                    overshoot: 1,
+                    orizzontale_gradi: Some(-20.5),
+                    verticale_gradi: Some(11.0),
+                },
+                Bersaglio {
+                    tempo_ms: 764.0,
+                    distanza_gradi: 31.0,
+                    overshoot: 0,
+                    orizzontale_gradi: Some(30.0),
+                    verticale_gradi: Some(-7.75),
+                },
             ],
         }
     }
@@ -448,7 +446,7 @@ pub mod test {
     #[test]
     fn un_giro_scritto_si_rilegge_uguale() {
         let d = cartella_di_prova("rilegge");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         let g = giro_di_prova(42, 1000);
         let (_, scritto) = s.aggiungi(g.clone(), ora(5));
         let p = scritto.unwrap();
@@ -490,6 +488,8 @@ pub mod test {
             "[[bersagli]]",
             "tempo_ms = 640.5",
             "distanza_gradi = 23.25",
+            "orizzontale_gradi = -20.5",
+            "verticale_gradi = 11.0",
         ] {
             assert!(testo.contains(campo), "manca {campo:?} in:\n{testo}");
         }
@@ -510,7 +510,7 @@ pub mod test {
     #[test]
     fn un_file_rovinato_si_salta_e_gli_altri_si_leggono() {
         let d = cartella_di_prova("rovinato");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         s.aggiungi(giro_di_prova(10, 1000), ora(1)).1.unwrap();
         s.aggiungi(giro_di_prova(20, 2000), ora(2)).1.unwrap();
         std::fs::write(d.join("rotto.toml"), "colpi = [non toml").unwrap();
@@ -520,7 +520,7 @@ pub mod test {
         std::fs::write(d.join("futuro.toml"), futuro).unwrap();
         std::fs::write(d.join("nota.txt"), "non è dello storico").unwrap();
         std::fs::write(d.join("x.toml.nuovo"), "a metà").unwrap();
-        let s = Storico::carica(d.clone(), 0);
+        let s = Storico::carica(d.clone());
         assert_eq!(s.giri().iter().map(|g| g.colpi).collect::<Vec<_>>(), [10, 20]);
         assert_eq!(s.saltati, 3);
         assert!(s.giri().iter().all(|g| g.bersagli.is_empty()), "in memoria senza bersagli");
@@ -529,7 +529,7 @@ pub mod test {
 
     #[test]
     fn senza_cartella_lo_storico_e_vuoto() {
-        let s = Storico::carica(cartella_di_prova("manca"), 0);
+        let s = Storico::carica(cartella_di_prova("manca"));
         assert!(s.giri().is_empty());
         assert_eq!((s.saltati, s.record(SCATTO)), (0, None));
     }
@@ -537,7 +537,7 @@ pub mod test {
     #[test]
     fn il_record_e_il_giro_con_piu_colpi_e_resta_dopo_un_riavvio() {
         let d = cartella_di_prova("record");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         let (c, _) = s.aggiungi(giro_di_prova(30, 1), ora(1));
         assert!(c.nuovo_record() && c.record_prima.is_none());
         let (c, _) = s.aggiungi(giro_di_prova(25, 2), ora(2));
@@ -550,38 +550,21 @@ pub mod test {
         assert!(c.nuovo_record());
         assert_eq!(c.differenza(), Some(4.0));
         // Riavvio: si rilegge dai file.
-        let s = Storico::carica(d.clone(), 0);
+        let s = Storico::carica(d.clone());
         assert_eq!(s.record(SCATTO), Some(34.0));
         assert_eq!(s.record("altro"), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn la_sessione_conta_solo_i_giri_da_quando_e_partito() {
-        let d = cartella_di_prova("sessione");
-        let mut s = Storico::carica(d.clone(), 0);
-        s.aggiungi(giro_di_prova(50, 100), ora(1)).1.unwrap();
-        let mut s = Storico::carica(d.clone(), 1000);
-        assert_eq!(s.sessione(SCATTO), Sessione { giri: 0, media: None, migliore: None, cambiati: 0 });
-        s.aggiungi(giro_di_prova(20, 2000), ora(2)).1.unwrap();
-        s.aggiungi(giro_di_prova(31, 3000), ora(3)).1.unwrap();
-        assert_eq!(
-            s.sessione(SCATTO),
-            Sessione { giri: 2, media: Some(25.5), migliore: Some(31.0), cambiati: 0 }
-        );
-        assert_eq!(s.record(SCATTO), Some(50.0), "il record guarda tutto lo storico");
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
     fn un_id_strano_non_rompe_il_nome_del_file() {
         let d = cartella_di_prova("id");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         let mut g = giro_di_prova(5, 1);
         g.scenario = "tracking 1/2.v3".to_string();
         let p = s.aggiungi(g, ora(1)).1.unwrap();
         assert_eq!(p.file_name().unwrap(), "20261122-140301-007-tracking_1_2_v3.toml");
-        assert_eq!(Storico::carica(d.clone(), 0).record("tracking 1/2.v3"), Some(5.0));
+        assert_eq!(Storico::carica(d.clone()).record("tracking 1/2.v3"), Some(5.0));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -594,22 +577,22 @@ pub mod test {
     #[test]
     fn due_giri_nello_stesso_millesimo_non_si_sovrascrivono() {
         let d = cartella_di_prova("stesso");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         let a = s.aggiungi(giro_di_prova(1, 1), ora(1)).1.unwrap();
         let b = s.aggiungi(giro_di_prova(2, 2), ora(1)).1.unwrap();
         assert_ne!(a, b);
-        assert_eq!(Storico::carica(d.clone(), 0).giri().len(), 2);
+        assert_eq!(Storico::carica(d.clone()).giri().len(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn i_giri_si_ordinano_per_istante() {
         let d = cartella_di_prova("ordine");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         s.aggiungi(giro_di_prova(3, 3000), ora(1)).1.unwrap();
         s.aggiungi(giro_di_prova(1, 1000), ora(2)).1.unwrap();
         s.aggiungi(giro_di_prova(2, 2000), ora(3)).1.unwrap();
-        let s = Storico::carica(d.clone(), 0);
+        let s = Storico::carica(d.clone());
         assert_eq!(s.giri().iter().map(|g| g.colpi).collect::<Vec<_>>(), [1, 2, 3]);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -645,7 +628,7 @@ overshoot = 1
     #[test]
     fn ultimi_giocati_e_record_recenti_restano_dopo_un_riavvio() {
         let d = cartella_di_prova("home");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         let giro = |id: &str, colpi: u32, t: i64| {
             let mut g = giro_di_prova(colpi, t);
             g.scenario = id.into();
@@ -660,7 +643,7 @@ overshoot = 1
         cambiato.parametri.dimensione = 2.0;
         s.aggiungi(cambiato, ora(6)).1.unwrap();
         // Riavvio: tutto dai file.
-        let s = Storico::carica(d.clone(), 0);
+        let s = Storico::carica(d.clone());
         assert_eq!(s.ultimi_giocati(10), ["scatto", "terna", "deriva"]);
         assert_eq!(s.ultimi_giocati(2), ["scatto", "terna"]);
         let r: Vec<(&str, f64)> =
@@ -679,7 +662,7 @@ overshoot = 1
         let d = cartella_di_prova("formato1");
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("20261122-140034-530-scatto.toml"), FORMATO_1).unwrap();
-        let s = Storico::carica(d.clone(), 0);
+        let s = Storico::carica(d.clone());
         assert_eq!(s.saltati, 0);
         let g = &s.giri()[0];
         assert_eq!((g.formato, g.colpi, g.punteggio(), g.tracking), (1, 88, 88.0, None));
@@ -691,7 +674,7 @@ overshoot = 1
     #[test]
     fn il_formato_2_salva_il_punteggio_del_tracking() {
         let d = cartella_di_prova("tracking");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         let mut g = giro_di_prova(0, 1);
         g.scenario = "filo".into();
         (g.errori, g.precisione, g.tempo_medio_ms, g.overshoot) = (0, None, None, 0);
@@ -702,7 +685,7 @@ overshoot = 1
         let testo = std::fs::read_to_string(p).unwrap();
         assert!(testo.contains("formato = 2") && testo.contains("tracking = 0.734"), "{testo}");
         assert!(testo.contains("punteggio = 73.4"), "{testo}");
-        let s = Storico::carica(d.clone(), 0);
+        let s = Storico::carica(d.clone());
         assert_eq!(s.giri()[0].tracking, Some(0.734));
         assert_eq!(s.record("filo"), Some(73.4));
         assert_eq!(s.record(SCATTO), None, "record per scenario");
@@ -718,7 +701,7 @@ overshoot = 1
     #[test]
     fn con_la_sensibilita_a_caso_si_salva_quella_usata_e_non_fa_record() {
         let d = cartella_di_prova("a-caso");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         s.aggiungi(giro_di_prova(30, 1), ora(1)).1.unwrap();
         let c = config_a_caso(crate::sensibilita::Ogni::Giro);
         let mut caso = Casuale::new(7);
@@ -735,7 +718,7 @@ overshoot = 1
         let testo = std::fs::read_to_string(scritto.unwrap()).unwrap();
         assert!(testo.contains("[impostazioni.a_caso]") && testo.contains("entro_pct = 15.0"), "{testo}");
         assert!(!confronto.standard && !confronto.nuovo_record(), "60 colpi a caso non battono il 30");
-        let s = Storico::carica(d.clone(), 0);
+        let s = Storico::carica(d.clone());
         assert_eq!(s.giri()[1].impostazioni.a_caso, Some(a), "si rilegge");
         assert_eq!(s.record(SCATTO), Some(30.0));
         let _ = std::fs::remove_dir_all(&d);
@@ -787,7 +770,7 @@ overshoot = 1
     #[test]
     fn coi_parametri_cambiati_il_giro_si_salva_ma_non_fa_record() {
         let d = cartella_di_prova("parametri");
-        let mut s = Storico::carica(d.clone(), 0);
+        let mut s = Storico::carica(d.clone());
         s.aggiungi(giro_di_prova(30, 1), ora(1)).1.unwrap();
         let mut g = giro_di_prova(60, 2);
         g.parametri = Parametri { dimensione: 1.5, velocita: 1.0 };
@@ -795,12 +778,10 @@ overshoot = 1
         assert!(scritto.is_ok(), "salvato");
         assert!(!c.standard && !c.nuovo_record(), "non è un record");
         assert_eq!(c.record_prima, Some(30.0));
-        let s = Storico::carica(d.clone(), 0);
+        let s = Storico::carica(d.clone());
         assert_eq!(s.giri().len(), 2);
         assert_eq!(s.giri()[1].parametri.dimensione, 1.5);
         assert_eq!(s.record(SCATTO), Some(30.0), "il record resta quello coi parametri standard");
-        let ses = s.sessione(SCATTO);
-        assert_eq!((ses.giri, ses.cambiati, ses.migliore), (2 - 1, 1, Some(30.0)));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
