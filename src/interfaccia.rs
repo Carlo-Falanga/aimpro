@@ -1069,6 +1069,57 @@ pub fn pannello_latenza(ui: &mut Ui, testo: &str) {
 mod test {
     use super::*;
 
+    /// Clicca col mouse simulato di egui al centro del pulsante di `pulsante_dopo` e dice se ha risposto.
+    fn clic_dopo(attesa: std::time::Duration) -> bool {
+        let ctx = egui::Context::default();
+        let schermo = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let input = |eventi: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(schermo),
+            events: eventi,
+            ..Default::default()
+        };
+        // Ogni frame dice dove sta il pulsante e se ha risposto.
+        let frame = |eventi| {
+            let (mut posto, mut premuto) = (egui::Rect::NOTHING, false);
+            let mut uscita = ctx.run_ui(input(eventi), |ui| {
+                let sopra = ui.cursor().min;
+                premuto = pulsante_dopo(ui, "Riprendi", attesa);
+                posto = egui::Rect::from_min_max(sopra, ui.min_rect().max);
+            });
+            // Senza scheda video le texture non si caricano: si buttano.
+            uscita.textures_delta.clear();
+            (posto, premuto)
+        };
+        let p = frame(vec![]).0.center();
+        let tasto = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut premuto = frame(vec![egui::Event::PointerMoved(p)]).1;
+        premuto |= frame(vec![tasto(true)]).1;
+        premuto |= frame(vec![tasto(false)]).1;
+        premuto
+    }
+
+    #[test]
+    fn riprendi_e_rigioca_non_rispondono_nei_primi_400_ms() {
+        use std::time::{Duration, Instant};
+        let e = Instant::now();
+        let ms = |n| e + Duration::from_millis(n);
+        assert_eq!(crate::app::attesa_pulsanti(Some(e), e), Duration::from_millis(400));
+        assert_eq!(crate::app::attesa_pulsanti(Some(e), ms(399)), Duration::from_millis(1));
+        assert!(crate::app::attesa_pulsanti(Some(e), ms(400)).is_zero());
+        assert!(crate::app::attesa_pulsanti(Some(e), ms(5000)).is_zero());
+        // Senza un istante di entrata (menu) non si aspetta.
+        assert!(crate::app::attesa_pulsanti(None, e).is_zero());
+        // Il clic durante l'attesa non preme il pulsante; dopo sì (controprova).
+        assert!(!clic_dopo(Duration::from_millis(1)));
+        assert!(!clic_dopo(Duration::from_millis(400)));
+        assert!(clic_dopo(Duration::ZERO));
+    }
+
     fn c(punteggio: f64, record_prima: Option<f64>) -> Confronto {
         Confronto { punteggio, record_prima, standard: true }
     }
