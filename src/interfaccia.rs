@@ -8,14 +8,41 @@ use egui::{Align2, Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use crate::aggiornamento::Stato as StatoAggiornamento;
 use crate::config::{Config, LIMITI_DPI, LIMITI_FOV, LIMITI_FPS, LIMITI_MOLTIPLICATORE_Y};
 use crate::giro::Riepilogo;
-use crate::scenari::{LIMITI_PARAMETRO, Parametri, Scenario, TipoMovimento};
+use crate::scenari::{Parametri, Scenario};
 use crate::sensibilita::{
     Gioco, LIMITI_SECONDI_VARIAZIONE, LIMITI_VARIAZIONE, Ogni, Variazione, cm_per_360, converti,
     gradi_per_count,
 };
 use crate::storico::Confronto;
 
-pub const ACCENTO: Color32 = Color32::from_rgb(255, 176, 33);
+/// Il blu di aimpro (al posto dell'arancione di prima, scelta di Carlo del 06/12/2026).
+/// Il tema è in bianco e nero con un terzo colore, il lime (Carlo, 06/12/2026), con le scritte nere sopra.
+pub const ACCENTO: Color32 = Color32::from_rgb(200, 240, 49);
+/// Le famiglie dei font in grassetto e in nero (Roboto, Apache 2.0, in `font/`).
+pub const FONT_GRASSETTO: &str = "roboto-grassetto";
+pub const FONT_NERO: &str = "roboto-nero";
+
+/// Roboto come font di tutta l'interfaccia (quello di KovaaK's), con i font di egui dietro per i simboli che
+/// Roboto non ha.
+fn font() -> egui::FontDefinitions {
+    use std::sync::Arc;
+    let mut f = egui::FontDefinitions::default();
+    for (nome, dati) in [
+        ("roboto", &include_bytes!("../font/Roboto-Regular.ttf")[..]),
+        (FONT_GRASSETTO, &include_bytes!("../font/Roboto-Bold.ttf")[..]),
+        (FONT_NERO, &include_bytes!("../font/Roboto-Black.ttf")[..]),
+    ] {
+        f.font_data.insert(nome.to_string(), Arc::new(egui::FontData::from_static(dati)));
+    }
+    let riserva = f.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    f.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "roboto".to_string());
+    for nome in [FONT_GRASSETTO, FONT_NERO] {
+        let mut v = vec![nome.to_string()];
+        v.extend(riserva.iter().cloned());
+        f.families.insert(egui::FontFamily::Name(nome.into()), v);
+    }
+    f
+}
 pub const TENUE: Color32 = Color32::from_rgb(161, 163, 169);
 pub const AVVISO: Color32 = Color32::from_rgb(255, 210, 122);
 
@@ -27,12 +54,14 @@ pub enum Azione {
     EsciDalGiro,
     TornaAlMenu,
     Statistiche,
+    /// Il prossimo scenario della playlist in corso.
+    Prossimo,
     /// "Aggiorna e riavvia" (o "Riprova" dopo un errore).
     Aggiorna,
     /// Le impostazioni sono cambiate: si salvano e si applicano.
     Impostazioni,
-    /// "Senti": il suono del colpo, col volume scelto.
-    ProvaSuono,
+    /// "Senti": un timbro del catalogo (l'indice), col volume scelto; `u8::MAX` = quello del colpo.
+    ProvaSuono(u8),
     Chiudi,
 }
 
@@ -126,29 +155,12 @@ pub fn spiegazione(s: &Scenario) -> String {
     let secondi = s.regole.durata_ms / 1000.0;
     let conto = if s.regole.tracking() {
         "conta il tempo con il mirino sulla sfera e il tasto sinistro premuto"
+    } else if s.regole.vita > 1 {
+        "tieni premuto per sparare a raffica; conta le sfere abbattute"
     } else {
         "conta i colpi; ogni clic a vuoto è un errore"
     };
     format!("{} {secondi:.0} secondi, {conto}.", s.descrizione)
-}
-
-/// Un campo in percentuale (50-200%, a passi di 5) per un parametro; vero se è cambiato.
-fn campo_parametro(ui: &mut Ui, valore: &mut f64, attivo: bool) -> bool {
-    let mut p = (*valore * 100.0).round();
-    let r = ui.add_enabled(
-        attivo,
-        egui::DragValue::new(&mut p)
-            .range(LIMITI_PARAMETRO.0 * 100.0..=LIMITI_PARAMETRO.1 * 100.0)
-            .speed(1.0)
-            .max_decimals(0)
-            .suffix("%"),
-    );
-    let nuovo = ((p / 5.0).round() * 5.0 / 100.0).clamp(LIMITI_PARAMETRO.0, LIMITI_PARAMETRO.1);
-    if r.changed() && (nuovo - *valore).abs() > 1e-9 {
-        *valore = nuovo;
-        return true;
-    }
-    false
 }
 
 /// Le voci fisse della tendina del limite di fps, fra "Senza limite" e "Personalizzato…".
@@ -322,10 +334,13 @@ pub fn aggiornamento(ui: &mut Ui, build: Option<u32>, stato: &StatoAggiornamento
 
 pub fn stile(ctx: &egui::Context) {
     ctx.set_visuals(egui::Visuals::dark());
+    ctx.set_fonts(font());
     let mut s = (*ctx.global_style()).clone();
     s.spacing.item_spacing = egui::vec2(10.0, 10.0);
     s.spacing.button_padding = egui::vec2(18.0, 8.0);
-    s.visuals.selection.bg_fill = ACCENTO.gamma_multiply(0.6);
+    // La voce scelta di tendine e schede: lime pieno con la scritta quasi nera, come le schede della home.
+    s.visuals.selection.bg_fill = ACCENTO;
+    s.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_gray(16));
     // Niente animazioni: ogni dissolvenza sono decine di frame di fila nel menu, cioè consumo senza motivo.
     s.animation_time = 0.0;
     ctx.set_global_style(s);
@@ -377,7 +392,7 @@ pub fn scheda_larga(
 pub fn pulsante(ui: &mut Ui, testo: &str, principale: bool) -> bool {
     let t = RichText::new(testo).size(16.0).strong();
     let b = if principale {
-        egui::Button::new(t.color(Color32::from_rgb(23, 19, 10))).fill(ACCENTO)
+        egui::Button::new(t.color(Color32::from_gray(18))).fill(ACCENTO)
     } else {
         egui::Button::new(t)
     };
@@ -387,6 +402,19 @@ pub fn pulsante(ui: &mut Ui, testo: &str, principale: bool) -> bool {
 /// Mentre si scarica o si riavvia un aggiornamento non si gioca: la rete non lavora durante il giro.
 pub fn si_gioca(info: &InfoMenu) -> bool {
     !matches!(info.aggiornamento, StatoAggiornamento::Scarico { .. } | StatoAggiornamento::Pronto(_))
+}
+
+/// Passa al gioco `nuovo` con gli stessi centimetri per giro, e il FOV al valore di base del gioco. Dentro i
+/// limiti: un valore estremo convertito si ferma al limite invece di tornare al predefinito.
+pub fn cambia_gioco(c: &mut Config, nuovo: Gioco) {
+    if nuovo == c.gioco {
+        return;
+    }
+    let (min, max) = nuovo.limiti_sensibilita();
+    c.sensibilita = ((converti(c.gioco, c.sensibilita, nuovo, c.dpi) * 1_000_000.0).round() / 1_000_000.0)
+        .clamp(min, max);
+    c.gioco = nuovo;
+    c.fov = nuovo.fov_predefinito();
 }
 
 /// Le righe della sensibilità in una griglia a due colonne: gioco, sensibilità, verticale, sensibilità a caso e FOV
@@ -401,13 +429,9 @@ pub fn righe_sensibilita(ui: &mut Ui, c: &mut Config, complete: bool) -> bool {
         }
     });
     if c.gioco != prima {
-        // Stessi centimetri per giro nel gioco nuovo; FOV al valore di base del gioco.
-        // Dentro i limiti: un valore estremo convertito si ferma al limite invece di tornare al predefinito.
-        let (min, max) = c.gioco.limiti_sensibilita();
-        c.sensibilita = ((converti(prima, c.sensibilita, c.gioco, c.dpi) * 1_000_000.0).round()
-            / 1_000_000.0)
-            .clamp(min, max);
-        c.fov = c.gioco.fov_predefinito();
+        let nuovo = c.gioco;
+        c.gioco = prima;
+        cambia_gioco(c, nuovo);
         cambiato = true;
     }
     ui.end_row();
@@ -474,7 +498,9 @@ pub fn riga_cm(ui: &mut Ui, c: &Config) {
 /// Il contenuto della pagina Impostazioni della home: sensibilità e gioco, mirino, bersagli e stanza, suoni.
 pub fn impostazioni(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> Azione {
     let mut azione = Azione::Nessuna;
-    titolo_pagina(ui, "Impostazioni", "Valgono per tutti gli scenari e si salvano da sole.");
+    // Il titolo lo dà la fascia SETTINGS della home: qui solo la riga che spiega.
+    ui.label(RichText::new("Valgono per tutti gli scenari e si salvano da sole.").color(TENUE));
+    ui.add_space(8.0);
     let id_sezione = egui::Id::unique("sezione delle impostazioni");
     let mut sezione = ui.data(|d| d.get_temp::<Sezione>(id_sezione)).unwrap_or_default();
     ui.horizontal(|ui| {
@@ -501,8 +527,8 @@ pub fn impostazioni(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> Azione {
             }
         }
         Sezione::Suoni => match crate::impostazioni::suoni(ui, c, info.audio_guasto) {
-            Some(true) => azione = Azione::ProvaSuono,
-            Some(false) => azione = Azione::Impostazioni,
+            Some(Some(i)) => azione = Azione::ProvaSuono(i),
+            Some(None) => azione = Azione::Impostazioni,
             None => {}
         },
     }
@@ -584,58 +610,6 @@ fn impostazioni_gioco(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> bool {
     cambiato
 }
 
-/// Dimensione e velocità dei bersagli (uguali per tutti gli scenari), nella pagina dello scenario. Vero se cambiano.
-pub fn parametri_scenario(ui: &mut Ui, c: &mut Config, s: &Scenario) -> bool {
-    let mut cambiato = false;
-    let si_muove = s.regole.movimento != TipoMovimento::Fermo;
-    egui::Grid::new("parametri").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-        ui.label("Dimensione bersagli");
-        cambiato |= campo_parametro(ui, &mut c.dimensione, true);
-        ui.end_row();
-        ui.label("Velocità bersagli");
-        ui.horizontal(|ui| {
-            cambiato |= campo_parametro(ui, &mut c.velocita, si_muove);
-            if !si_muove {
-                ui.label(RichText::new("le sfere di questo scenario stanno ferme").color(TENUE).size(12.0));
-            }
-        });
-        ui.end_row();
-    });
-    if s.regole.parametri_che_valgono(c.parametri()).standard() {
-        if c.variazione.attiva {
-            ui.label(
-                RichText::new("Sensibilità a caso: i giri si salvano ma non fanno record.")
-                    .color(AVVISO)
-                    .size(13.0),
-            );
-        } else {
-            ui.label(RichText::new("Parametri standard: i giri fanno record.").color(TENUE).size(13.0));
-        }
-    } else {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Parametri cambiati: i giri si salvano ma non fanno record.")
-                    .color(AVVISO)
-                    .size(13.0),
-            );
-            if ui.small_button("Torna allo standard").clicked() {
-                (c.dimensione, c.velocita) = (Parametri::STANDARD.dimensione, Parametri::STANDARD.velocita);
-                cambiato = true;
-            }
-        });
-    }
-    cambiato
-}
-
-/// Il titolo di una pagina della home, con una riga sotto.
-pub fn titolo_pagina(ui: &mut Ui, titolo: &str, riga: &str) {
-    ui.label(RichText::new(titolo).size(26.0).strong());
-    if !riga.is_empty() {
-        ui.label(RichText::new(riga).color(TENUE));
-    }
-    ui.add_space(8.0);
-}
-
 /// Un pulsante che risponde solo quando `attesa` è finita (Riprendi, Rigioca): prima è spento, e il menu si ridisegna
 /// da solo quando si accende.
 fn pulsante_dopo(ui: &mut Ui, testo: &str, attesa: std::time::Duration) -> bool {
@@ -687,6 +661,9 @@ pub struct InfoRiepilogo<'a> {
     pub sensibilita_usata: Option<&'a str>,
     /// Quanto manca perché Rigioca risponda.
     pub attesa: std::time::Duration,
+    /// Nella playlist in corso: il nome della playlist, i giri fatti, quelli in tutto e il nome del prossimo
+    /// scenario (`None` a playlist finita).
+    pub playlist: Option<(&'a str, u32, u32, Option<&'a str>)>,
 }
 
 /// "120%" per un parametro.
@@ -780,6 +757,19 @@ pub fn riepilogo(ui: &mut Ui, r: &Riepilogo, info: &InfoRiepilogo) -> Azione {
             ui.label(RichText::new(a).color(AVVISO).size(13.0));
         }
         ui.add_space(8.0);
+        if let Some((nome, fatti, giri, prossimo)) = info.playlist {
+            ui.label(RichText::new(format!("Playlist {nome}: {fatti} di {giri} giri")).color(TENUE));
+            match prossimo {
+                Some(p) => {
+                    if pulsante_dopo(ui, &format!("Prossimo: {p}"), info.attesa) {
+                        azione = Azione::Prossimo;
+                    }
+                }
+                None => {
+                    ui.label(RichText::new("Playlist finita.").strong().color(ACCENTO));
+                }
+            }
+        }
         if pulsante_dopo(ui, "Rigioca", info.attesa) {
             azione = Azione::Inizia;
         }
@@ -907,8 +897,11 @@ mod test {
     #[test]
     fn la_spiegazione_dice_durata_e_conto() {
         let s = crate::scenari::di_aimpro();
+        let id = |id: &str| s.iter().find(|x| x.id == id).unwrap();
+        assert!(spiegazione(id("tile-frenzy")).contains("30 secondi, conta i colpi"));
         assert!(spiegazione(&s[0]).contains("30 secondi, conta i colpi"));
-        assert!(spiegazione(s.iter().find(|x| x.id == "filo").unwrap()).contains("tasto sinistro premuto"));
+        assert!(spiegazione(id("smoothbot")).contains("tasto sinistro premuto"));
+        assert!(spiegazione(id("voxtargetswitch")).contains("raffica"));
     }
 
     #[test]

@@ -170,12 +170,15 @@ pub fn aspetto(ui: &mut Ui, c: &mut Config) -> bool {
 }
 
 /// Interruttore e volume. `Some(true)`: "Senti"; `Some(false)`: cambiati; `None`: niente.
-pub fn suoni(ui: &mut Ui, c: &mut Config, guasto: bool) -> Option<bool> {
+/// La pagina dei suoni: acceso, volume e il timbro di ogni suono, ognuno con "Senti". `Some(None)` se le
+/// impostazioni sono cambiate, `Some(Some(i))` per sentire il timbro `i` (`u8::MAX` = quello del colpo).
+pub fn suoni(ui: &mut Ui, c: &mut Config, guasto: bool) -> Option<Option<u8>> {
+    use crate::suoni::{NESSUNO, Suono, TIMBRI, indice};
     let mut esito = None;
     egui::Grid::new("suoni").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
         ui.label("Suoni");
-        if ui.checkbox(&mut c.suoni, "colpo, errore e comparsa").changed() {
-            esito = Some(false);
+        if ui.checkbox(&mut c.suoni, "accesi").changed() {
+            esito = Some(None);
         }
         ui.end_row();
         ui.label("Volume");
@@ -185,16 +188,53 @@ pub fn suoni(ui: &mut Ui, c: &mut Config, guasto: bool) -> Option<bool> {
                 egui::Slider::new(&mut c.volume, LIMITI_VOLUME.0..=LIMITI_VOLUME.1).step_by(1.0).suffix("%"),
             );
             if r.changed() {
-                esito = Some(false);
+                esito = Some(None);
             }
             // Si sente a mouse rilasciato, col volume nuovo.
             if ui.add_enabled(c.suoni && c.volume > 0.0, egui::Button::new("Senti")).clicked()
                 || r.drag_stopped()
             {
-                esito = Some(true);
+                esito = Some(Some(u8::MAX));
             }
         });
         ui.end_row();
+        for s in Suono::TUTTI {
+            ui.label(match s {
+                Suono::Sparo => "Sparo (scenari a clic)",
+                Suono::Raffica => "Raffica (tasto tenuto)",
+                Suono::Colpo => "Bersaglio colpito",
+                Suono::Errore => "Colpo a vuoto",
+                Suono::Comparsa => "Bersaglio che compare",
+            });
+            ui.horizontal(|ui| {
+                let scelto = c.timbri.di(s);
+                let prima = scelto.clone();
+                ui.add_enabled_ui(c.suoni, |ui| {
+                    egui::ComboBox::from_id_salt(("timbro", s as u8))
+                        .selected_text(scelto.as_str())
+                        .width(140.0)
+                        .height(420.0)
+                        .show_ui(ui, |ui| {
+                            for nome in TIMBRI {
+                                ui.selectable_value(scelto, nome.to_string(), nome);
+                            }
+                            ui.selectable_value(scelto, NESSUNO.to_string(), NESSUNO);
+                        });
+                });
+                let i = indice(scelto);
+                if *scelto != prima {
+                    // Scelto un timbro nuovo: si salva e si sente subito ("Off" si salva e basta).
+                    esito = Some(i.map(|i| i as u8));
+                }
+                if ui
+                    .add_enabled(c.suoni && c.volume > 0.0 && i.is_some(), egui::Button::new("Senti"))
+                    .clicked()
+                {
+                    esito = Some(i.map(|i| i as u8));
+                }
+            });
+            ui.end_row();
+        }
     });
     ui.label(
         RichText::new(

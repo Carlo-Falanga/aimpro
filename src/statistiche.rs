@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 pub use crate::storico::leggi as leggi_giro;
 
 use crate::registro::Bersaglio;
-use crate::storico::{GiroSalvato, SCATTO};
+#[cfg(test)]
+use crate::storico::SCATTO;
+use crate::storico::{GiroSalvato, PREDEFINITO};
 
 const GIORNO_MS: i64 = 86_400_000;
 /// Giri della media mobile.
@@ -383,7 +385,7 @@ impl Statistiche {
                 _ => conti.push((id.to_string(), 1)),
             }
         }
-        if let Some(i) = conti.iter().position(|(s, _)| s == SCATTO) {
+        if let Some(i) = conti.iter().position(|(s, _)| s == PREDEFINITO) {
             let s = conti.remove(i);
             conti.insert(0, s);
         }

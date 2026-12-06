@@ -24,7 +24,6 @@ use winit::monitor::{MonitorHandle, VideoModeHandle};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::aggiornamento::{self, Aggiornamento};
-use crate::aspetto;
 use crate::banco::Banco;
 use crate::camera;
 use crate::config::{self, Config};
@@ -142,10 +141,11 @@ pub struct App {
     col_banco: bool,
     /// Col banco, se i suoni sono accesi lo decide lui (`imposta_suoni_banco`).
     suoni_banco: bool,
-    /// L'ultimo bersaglio colpito: il suo centro all'istante del colpo e quando (ms), per il lampo.
-    colpito: Option<(DVec3, f64)>,
     /// Le comparse del giro già suonate (`Giro::comparse`).
     comparse_suonate: u32,
+    /// I colpi della raffica già suonati (`Giro::spari`), e i bersagli abbattuti già passati al registro.
+    spari_suonati: (u32, u32),
+    abbattuti: u32,
     origine: i64,
     clic: [Clic; 256],
     pub pannello_visibile: bool,
@@ -217,7 +217,7 @@ impl App {
         // La sessione parte adesso, anche se i file dello storico finiscono di leggersi dopo.
         let avvio = storico::istante_ms();
         // Il banco li accende solo nella sua fase coi suoni.
-        let suoni = Suoni::avvia(banco.is_none() && config.suoni, config.volume);
+        let suoni = Suoni::avvia(banco.is_none() && config.suoni, config.volume, &config.timbri.nomi());
         // Il banco usa solo gli scenari di aimpro: le sue misure non dipendono dai file di chi gioca.
         let (scenari, avvisi_scenari) = if banco.is_some() {
             (scenari::di_aimpro(), Vec::new())
@@ -242,7 +242,7 @@ impl App {
             parametri_giro: Parametri::STANDARD,
             entrata: None,
             home: Home::default(),
-            home_pagina_prima: Pagina::Gioca,
+            home_pagina_prima: Pagina::Home,
             registro: Registro::new(OCCHIO),
             // Il banco non usa lo storico: niente lettura che si mescoli alle sue misure. La home ne ha uno vuoto.
             storico: banco.is_some().then(Storico::vuoto),
@@ -266,8 +266,9 @@ impl App {
             suoni,
             col_banco,
             suoni_banco: false,
-            colpito: None,
             comparse_suonate: 0,
+            spari_suonati: (0, 0),
+            abbattuti: 0,
             origine: tempo::qpc(),
             clic: [Clic::default(); 256],
             pannello_visibile: false,
@@ -301,8 +302,10 @@ impl App {
         }
         if self.col_banco {
             self.suoni.imposta(self.suoni_banco, 50.0);
+            self.suoni.scegli(&crate::config::Timbri::default().nomi());
         } else {
             self.suoni.imposta(self.config.suoni, self.config.volume);
+            self.suoni.scegli(&self.config.timbri.nomi());
         }
         self.prossima_scadenza = 0;
     }
@@ -372,9 +375,9 @@ impl App {
         if !self.col_banco {
             return;
         }
-        self.scegli_scenario(storico::SCATTO);
+        self.scegli_scenario(storico::PREDEFINITO);
         if self.statistiche.conta_per_scenario().is_empty() {
-            self.statistiche = Statistiche::del_banco(storico::SCATTO, storico::istante_ms());
+            self.statistiche = Statistiche::del_banco(storico::PREDEFINITO, storico::istante_ms());
         }
     }
 
@@ -409,7 +412,7 @@ impl App {
         self.applicati = (l.dx, l.dy);
     }
 
-    /// L'indice dello scenario scelto nel menu (lo scatto se l'id non c'è più).
+    /// L'indice dello scenario scelto nel menu (il primo della libreria se l'id non c'è più).
     fn indice_scenario(&self) -> usize {
         self.scenari.iter().position(|s| s.id == self.config.scenario).unwrap_or(0)
     }
@@ -445,8 +448,9 @@ impl App {
         let fattore = self.casuale.inizia(&v);
         self.imposta_fattore(fattore);
         self.sensibilita_usata = None;
-        self.colpito = None;
         self.comparse_suonate = 0;
+        self.spari_suonati = (0, 0);
+        self.abbattuti = 0;
         self.giro.inizia(self.ms(tempo::qpc()));
         self.registro.inizia(&self.giro, camera::avanti(self.imbardata, self.beccheggio));
         self.latenza.azzera();
@@ -525,6 +529,10 @@ impl App {
         let r = self.giro.riepilogo();
         self.sensibilita_usata = testo_variazione(&self.casuale, self.config.gioco, self.config.sensibilita);
         self.salva_giro(&r);
+        if !self.col_banco {
+            let id = self.scenario().id.clone();
+            self.home.giro_finito(&id);
+        }
         self.stato = Stato::Riepilogo(r);
         self.entrata = Some(Instant::now());
         self.cursore_di_gioco(false);
@@ -613,20 +621,7 @@ impl App {
             ],
             tempo_s: (g.tempo_di_gioco(tempo_ms) / 1000.0) as f32,
             guardata: g.guarda(avanti).map(|i| i as u32),
-            lampo: self
-                .colpito
-                .and_then(|(c, t)| aspetto::lampo(tempo_ms - t).map(|alfa| (self.sfera_ferma(c), alfa))),
-        }
-    }
-
-    /// Una sfera ferma col centro in `c`, per il lampo del colpo: gli angoli del centro visti dall'occhio, velocità 0.
-    fn sfera_ferma(&self, c: DVec3) -> SferaGpu {
-        let r = &self.giro.regole;
-        let v = (c - OCCHIO).normalize_or_zero();
-        let (imbardata, beccheggio) = (v.x.atan2(-v.z), v.y.clamp(-1.0, 1.0).asin());
-        SferaGpu {
-            moto: [imbardata as f32, beccheggio as f32, 0.0, 0.0],
-            altro: [0.0, r.raggio as f32, r.distanza as f32, 0.0],
+            sparando: g.sparando(),
         }
     }
 
@@ -648,6 +643,14 @@ impl App {
                 .then(|| ((restante / 1000.0).ceil() as u32, (restante / self.giro.durata_ms()) as f32)),
             conto,
             dal_vivo: (nel_giro && self.config.punteggio_dal_vivo).then(|| self.giro.dal_vivo(tempo_ms)),
+        }
+    }
+
+    /// I bersagli abbattuti dalla raffica non ancora nel registro, uno per uno (anche due nello stesso frame).
+    fn registra_abbattuti(&mut self, d: glam::DVec3) {
+        while self.abbattuti < self.giro.colpi {
+            self.abbattuti += 1;
+            self.registro.clic(&self.giro, Esito::Colpo, d);
         }
     }
 
@@ -692,15 +695,24 @@ impl App {
             let d = camera::avanti(self.imbardata, self.beccheggio);
             let t = self.ms(c.qpc);
             let esito = self.giro.tasto(t, c.giu, d);
-            if c.giu {
+            if self.giro.regole.raffica() && self.giro.colpi != self.abbattuti {
+                // Il primo colpo della raffica ha abbattuto una sfera: va nel registro subito, prima che la sfera
+                // rinata altrove conti come un overshoot.
+                self.registra_abbattuti(d);
+            } else if c.giu {
                 self.registro.clic(&self.giro, esito, d);
+            }
+            if c.giu {
                 // I suoni: un contatore atomico per il thread audio, niente attese.
                 match esito {
                     Esito::Colpo => {
+                        self.suoni.suona(Suono::Sparo);
                         self.suoni.suona(Suono::Colpo);
-                        self.colpito = Some((self.giro.colpita(), t));
                     }
-                    Esito::Errore => self.suoni.suona(Suono::Errore),
+                    Esito::Errore => {
+                        self.suoni.suona(Suono::Sparo);
+                        self.suoni.suona(Suono::Errore);
+                    }
                     Esito::Ignorato => {}
                 }
             }
@@ -720,6 +732,19 @@ impl App {
             self.suoni.suona(Suono::Comparsa);
         }
         self.giro.traccia(adesso, d);
+        // La raffica (tracking e bersagli con vita): un suono per frame al più, anche se ne sono scaduti due.
+        let (sparati, a_segno) = self.giro.spari();
+        if sparati != self.spari_suonati.0 {
+            self.suoni.suona(Suono::Raffica);
+        }
+        if a_segno != self.spari_suonati.1 {
+            self.suoni.suona(Suono::Colpo);
+        }
+        self.spari_suonati = (sparati, a_segno);
+        // Un bersaglio abbattuto dalla raffica va nel registro come un colpo a clic.
+        if self.giro.regole.raffica() && self.giro.colpi != self.abbattuti {
+            self.registra_abbattuti(d);
+        }
         self.registro.osserva(&self.giro, d);
         let finito = self.giro.aggiorna(adesso);
         let scena = self.scena(adesso, true);
@@ -878,6 +903,16 @@ impl App {
                         avviso: avviso_storico.as_deref(),
                         sensibilita_usata: sensibilita_usata.as_deref(),
                         attesa,
+                        playlist: home.in_corso.as_ref().map(|g| {
+                            (
+                                g.playlist.nome.as_str(),
+                                g.fatti.iter().sum::<u32>(),
+                                g.playlist.giri(),
+                                g.attuale().map(|id| {
+                                    scenari.iter().find(|s| s.id == id).map_or(id, |s| s.nome.as_str())
+                                }),
+                            )
+                        }),
                     },
                 ),
                 Stato::Giro => Azione::Nessuna,
@@ -959,6 +994,12 @@ impl App {
                     self.inizia_giro();
                 }
             }
+            Azione::Prossimo => {
+                if let Some(id) = self.home.prossimo().map(str::to_string) {
+                    self.config.scenario = id;
+                    self.esegui(Azione::Inizia);
+                }
+            }
             Azione::Riprendi => self.riprendi(),
             Azione::EsciDalGiro | Azione::TornaAlMenu => self.torna_al_menu(),
             Azione::Statistiche => {
@@ -973,10 +1014,14 @@ impl App {
                 self.vista.dettaglio = None;
                 self.home.pagina = Pagina::Statistiche;
             }
-            Azione::ProvaSuono => {
+            Azione::ProvaSuono(i) => {
                 // Anche a fine trascinamento del volume: il valore nuovo si applica e si salva.
                 self.esegui(Azione::Impostazioni);
-                self.suoni.suona(Suono::Colpo);
+                if i == u8::MAX {
+                    self.suoni.suona(Suono::Colpo);
+                } else {
+                    self.suoni.suona_timbro(usize::from(i));
+                }
             }
             Azione::Aggiorna => {
                 self.salva_se_serve();

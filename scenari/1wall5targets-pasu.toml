@@ -1,0 +1,24 @@
+# 1wall5targets_pasu: il nome viene da KovaaK's, la meccanica è di aimpro.
+formato = 1
+id = "1wall5targets-pasu"
+nome = "1wall5targets_pasu"
+categoria = "dynamic-clicking"
+difficolta = "media"
+descrizione = "Cinque sfere che si muovono in diagonale su una parete e rimbalzano ai bordi."
+durata_s = 30.0
+punteggio = "colpi"
+
+[bersagli]
+numero = 5
+raggio = 0.32
+distanza = 12.0
+distanza_minima_gradi = 6.0
+
+[zona]
+imbardata_gradi = 14.0
+beccheggio_min_gradi = -10.0
+beccheggio_max_gradi = 22.0
+
+[movimento]
+tipo = "lineare"
+velocita_gradi_s = 14.0

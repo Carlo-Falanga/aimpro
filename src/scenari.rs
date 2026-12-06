@@ -17,34 +17,48 @@ pub const MAX_SFERE: usize = 8;
 /// I limiti dei parametri regolabili nel menu (dimensione e velocità dei bersagli, 1 = come dice lo scenario).
 pub const LIMITI_PARAMETRO: (f64, f64) = (0.5, 2.0);
 
-/// Gli scenari di aimpro, nell'ordine della libreria (per categoria).
-const DI_AIMPRO: [(&str, &str); 26] = [
-    ("scatto.toml", include_str!("../scenari/scatto.toml")),
-    ("pianura.toml", include_str!("../scenari/pianura.toml")),
-    ("ventaglio.toml", include_str!("../scenari/ventaglio.toml")),
-    ("altura.toml", include_str!("../scenari/altura.toml")),
-    ("orizzonte.toml", include_str!("../scenari/orizzonte.toml")),
-    ("deriva.toml", include_str!("../scenari/deriva.toml")),
-    ("corrente.toml", include_str!("../scenari/corrente.toml")),
-    ("rapide.toml", include_str!("../scenari/rapide.toml")),
-    ("scarto.toml", include_str!("../scenari/scarto.toml")),
-    ("vortice.toml", include_str!("../scenari/vortice.toml")),
-    ("nastro.toml", include_str!("../scenari/nastro.toml")),
-    ("filo.toml", include_str!("../scenari/filo.toml")),
-    ("binario.toml", include_str!("../scenari/binario.toml")),
-    ("guizzo.toml", include_str!("../scenari/guizzo.toml")),
-    ("lucciola.toml", include_str!("../scenari/lucciola.toml")),
-    ("raffica.toml", include_str!("../scenari/raffica.toml")),
-    ("coppia.toml", include_str!("../scenari/coppia.toml")),
-    ("terna.toml", include_str!("../scenari/terna.toml")),
-    ("costellazione.toml", include_str!("../scenari/costellazione.toml")),
-    ("sciame.toml", include_str!("../scenari/sciame.toml")),
-    ("stormo.toml", include_str!("../scenari/stormo.toml")),
-    ("chicco.toml", include_str!("../scenari/chicco.toml")),
-    ("spillo.toml", include_str!("../scenari/spillo.toml")),
-    ("cruna.toml", include_str!("../scenari/cruna.toml")),
-    ("riflesso.toml", include_str!("../scenari/riflesso.toml")),
-    ("sentinella.toml", include_str!("../scenari/sentinella.toml")),
+/// Gli scenari di aimpro, nell'ordine della libreria (per categoria). I nomi sono quelli degli scenari di KovaaK's
+/// che fanno la stessa cosa (scelta di Carlo, 06/12/2026); le meccaniche sono di aimpro.
+const DI_AIMPRO: [(&str, &str); 25] = [
+    ("1wall6targets-te.toml", include_str!("../scenari/1wall6targets-te.toml")),
+    ("1wall-6targets-small.toml", include_str!("../scenari/1wall-6targets-small.toml")),
+    ("tile-frenzy.toml", include_str!("../scenari/tile-frenzy.toml")),
+    ("wide-wall-3-targets.toml", include_str!("../scenari/wide-wall-3-targets.toml")),
+    ("1wall2targets-smallflicks-60s.toml", include_str!("../scenari/1wall2targets-smallflicks-60s.toml")),
+    ("reflex-flick-easy.toml", include_str!("../scenari/reflex-flick-easy.toml")),
+    ("voxtargetswitch.toml", include_str!("../scenari/voxtargetswitch.toml")),
+    ("pattargetswitch.toml", include_str!("../scenari/pattargetswitch.toml")),
+    ("domiswitch.toml", include_str!("../scenari/domiswitch.toml")),
+    ("tamtargetswitch-smooth-easy.toml", include_str!("../scenari/tamtargetswitch-smooth-easy.toml")),
+    ("switching-spheres.toml", include_str!("../scenari/switching-spheres.toml")),
+    ("1wall5targets-pasu.toml", include_str!("../scenari/1wall5targets-pasu.toml")),
+    ("bounce-180.toml", include_str!("../scenari/bounce-180.toml")),
+    ("floating-heads-timing-400.toml", include_str!("../scenari/floating-heads-timing-400.toml")),
+    ("tamspeed-2bpes.toml", include_str!("../scenari/tamspeed-2bpes.toml")),
+    ("clicking-dodgy.toml", include_str!("../scenari/clicking-dodgy.toml")),
+    ("smoothbot.toml", include_str!("../scenari/smoothbot.toml")),
+    ("thin-gauntlet.toml", include_str!("../scenari/thin-gauntlet.toml")),
+    ("smoothsphere.toml", include_str!("../scenari/smoothsphere.toml")),
+    ("close-long-strafes.toml", include_str!("../scenari/close-long-strafes.toml")),
+    ("close-fast-strafes-invincible.toml", include_str!("../scenari/close-fast-strafes-invincible.toml")),
+    ("midrange-long-strafes.toml", include_str!("../scenari/midrange-long-strafes.toml")),
+    ("whisphere.toml", include_str!("../scenari/whisphere.toml")),
+    ("air.toml", include_str!("../scenari/air.toml")),
+    ("ground-plaza.toml", include_str!("../scenari/ground-plaza.toml")),
+];
+
+/// Gli scenari dei test: quelli di prima della libreria coi nomi di KovaaK's, con regole note.
+#[cfg(test)]
+const DI_PROVA: [(&str, &str); 9] = [
+    ("scatto.toml", include_str!("../scenari/prove/scatto.toml")),
+    ("terna.toml", include_str!("../scenari/prove/terna.toml")),
+    ("deriva.toml", include_str!("../scenari/prove/deriva.toml")),
+    ("filo.toml", include_str!("../scenari/prove/filo.toml")),
+    ("guizzo.toml", include_str!("../scenari/prove/guizzo.toml")),
+    ("sciame.toml", include_str!("../scenari/prove/sciame.toml")),
+    ("stormo.toml", include_str!("../scenari/prove/stormo.toml")),
+    ("binario.toml", include_str!("../scenari/prove/binario.toml")),
+    ("riflesso.toml", include_str!("../scenari/prove/riflesso.toml")),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,11 +100,18 @@ pub struct Regole {
     /// Dopo un colpo la sfera nuova compare dopo un'attesa a caso fra questi due (0 = subito): la reazione.
     pub ritardo_min_ms: f64,
     pub ritardo_max_ms: f64,
+    /// Colpi della raffica per abbattere una sfera; 1 = basta un clic (e niente raffica).
+    pub vita: u32,
 }
 
 impl Regole {
     pub fn tracking(&self) -> bool {
         self.punteggio == Punteggio::Tracking
+    }
+
+    /// Col tasto tenuto giù si spara a raffica: nel tracking e coi bersagli che hanno vita.
+    pub fn raffica(&self) -> bool {
+        self.tracking() || self.vita > 1
     }
 
     /// Le regole con i parametri del menu: raggio e velocità moltiplicati.
@@ -142,48 +163,55 @@ impl Default for Parametri {
     }
 }
 
-/// Le categorie della libreria, nell'ordine in cui si mostrano.
+/// Le categorie della libreria, nell'ordine in cui si mostrano: i nomi sono quelli di KovaaK's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// I nomi di prima (fino al 06/12/2026) restano validi nei file di chi gioca.
+#[serde(rename_all = "kebab-case")]
 pub enum Categoria {
-    Fermi,
-    Movimento,
-    Tracking,
-    Cambio,
-    Precisione,
+    #[serde(alias = "fermi", alias = "precisione")]
+    StaticClicking,
+    #[serde(alias = "cambio")]
+    TargetSwitching,
+    #[serde(alias = "movimento")]
+    DynamicClicking,
+    #[serde(alias = "tracking")]
+    SmoothTracking,
+    ReactiveTracking,
 }
 
 impl Categoria {
     pub const TUTTE: [Categoria; 5] = [
-        Categoria::Fermi,
-        Categoria::Movimento,
-        Categoria::Tracking,
-        Categoria::Cambio,
-        Categoria::Precisione,
+        Categoria::StaticClicking,
+        Categoria::TargetSwitching,
+        Categoria::DynamicClicking,
+        Categoria::SmoothTracking,
+        Categoria::ReactiveTracking,
     ];
 
     pub fn nome(self) -> &'static str {
         match self {
-            Categoria::Fermi => "Clic su bersagli fermi",
-            Categoria::Movimento => "Clic su bersagli in movimento",
-            Categoria::Tracking => "Tracking",
-            Categoria::Cambio => "Cambio di bersaglio",
-            Categoria::Precisione => "Precisione e reazione",
+            Categoria::StaticClicking => "Static Clicking",
+            Categoria::TargetSwitching => "Target Switching",
+            Categoria::DynamicClicking => "Dynamic Clicking",
+            Categoria::SmoothTracking => "Smooth Tracking",
+            Categoria::ReactiveTracking => "Reactive Tracking",
         }
     }
 
     /// La categoria di un file che non la dice, dalle sue regole.
     fn da_regole(r: &Regole) -> Self {
         if r.tracking() {
-            Categoria::Tracking
-        } else if r.sfere > 1 {
-            Categoria::Cambio
-        } else if r.ritardo_max_ms > 0.0 {
-            Categoria::Precisione
+            if r.movimento == TipoMovimento::Casuale {
+                Categoria::ReactiveTracking
+            } else {
+                Categoria::SmoothTracking
+            }
+        } else if r.sfere > 1 && r.vita > 1 {
+            Categoria::TargetSwitching
         } else if r.movimento != TipoMovimento::Fermo {
-            Categoria::Movimento
+            Categoria::DynamicClicking
         } else {
-            Categoria::Fermi
+            Categoria::StaticClicking
         }
     }
 }
@@ -196,20 +224,6 @@ pub enum Difficolta {
     Media,
     Difficile,
     Estrema,
-}
-
-impl Difficolta {
-    pub const TUTTE: [Difficolta; 4] =
-        [Difficolta::Facile, Difficolta::Media, Difficolta::Difficile, Difficolta::Estrema];
-
-    pub fn nome(self) -> &'static str {
-        match self {
-            Difficolta::Facile => "facile",
-            Difficolta::Media => "media",
-            Difficolta::Difficile => "difficile",
-            Difficolta::Estrema => "estrema",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -265,6 +279,8 @@ struct FileBersagli {
     ritardo_min_ms: f64,
     #[serde(default)]
     ritardo_max_ms: f64,
+    #[serde(default = "uno")]
+    vita: u32,
 }
 
 fn uno() -> u32 {
@@ -360,6 +376,14 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
     fra("bersagli.distanza_minima_gradi", f.bersagli.distanza_minima_gradi, 0.0, 40.0)?;
     fra("bersagli.ritardo_min_ms", f.bersagli.ritardo_min_ms, 0.0, 10_000.0)?;
     fra("bersagli.ritardo_max_ms", f.bersagli.ritardo_max_ms, f.bersagli.ritardo_min_ms, 10_000.0)?;
+    if !(1..=60).contains(&f.bersagli.vita) {
+        return Err(format!("bersagli.vita = {} fuori dai limiti (1 - 60)", f.bersagli.vita));
+    }
+    if f.punteggio == Punteggio::Tracking && f.bersagli.vita > 1 {
+        return Err(
+            "bersagli.vita vale solo negli scenari a colpi: nel tracking la sfera non si abbatte".into()
+        );
+    }
     fra("zona.imbardata_gradi", f.zona.imbardata_gradi, 0.0, 80.0)?;
     fra("zona.beccheggio_min_gradi", f.zona.beccheggio_min_gradi, -45.0, 45.0)?;
     fra("zona.beccheggio_max_gradi", f.zona.beccheggio_max_gradi, f.zona.beccheggio_min_gradi, 45.0)?;
@@ -390,6 +414,7 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
         cambio_max_ms: m.cambio_max_ms,
         ritardo_min_ms: f.bersagli.ritardo_min_ms,
         ritardo_max_ms: f.bersagli.ritardo_max_ms,
+        vita: f.bersagli.vita,
     };
     Ok(Scenario {
         id: id.to_string(),
@@ -400,6 +425,15 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
         regole,
         file: None,
     })
+}
+
+/// Gli scenari dei test (`scenari/prove/`), con le regole di prima.
+#[cfg(test)]
+pub fn di_prova() -> Vec<Scenario> {
+    DI_PROVA
+        .iter()
+        .map(|(nome, testo)| leggi(testo).unwrap_or_else(|e| panic!("scenario di prova {nome}: {e}")))
+        .collect()
 }
 
 /// Gli scenari di aimpro, dentro l'.exe.
@@ -473,17 +507,32 @@ beccheggio_max_gradi = 10
 "#;
 
     #[test]
-    fn la_libreria_ha_26_scenari_in_5_categorie_e_durano_30_secondi() {
+    fn le_categorie_di_prima_valgono_ancora() {
+        #[derive(serde::Deserialize)]
+        struct C {
+            c: Categoria,
+        }
+        let leggi = |s: &str| toml::from_str::<C>(&format!("c = \"{s}\"")).unwrap().c;
+        assert_eq!(leggi("fermi"), Categoria::StaticClicking);
+        assert_eq!(leggi("precisione"), Categoria::StaticClicking);
+        assert_eq!(leggi("cambio"), Categoria::TargetSwitching);
+        assert_eq!(leggi("movimento"), Categoria::DynamicClicking);
+        assert_eq!(leggi("tracking"), Categoria::SmoothTracking);
+        assert_eq!(leggi("reactive-tracking"), Categoria::ReactiveTracking);
+    }
+
+    #[test]
+    fn la_libreria_ha_25_scenari_nelle_5_categorie_di_kovaaks() {
         let s = di_aimpro();
-        assert_eq!(s.len(), 26);
-        for id in ["scatto", "deriva", "filo", "guizzo", "terna", "sciame"] {
-            assert!(s.iter().any(|x| x.id == id), "manca {id}");
+        assert_eq!(s.len(), 25);
+        for (c, quanti) in Categoria::TUTTE.iter().zip([6, 5, 5, 4, 5]) {
+            let n = s.iter().filter(|x| x.categoria == *c).count();
+            assert_eq!(n, quanti, "{c:?}");
         }
-        for c in Categoria::TUTTE {
-            let n = s.iter().filter(|x| x.categoria == c).count();
-            assert!(n >= 4, "{c:?}: solo {n}");
-        }
-        // In ordine di categoria, id e nomi tutti diversi.
+        // In ordine di categoria, prima Static Clicking; id e nomi tutti diversi.
+        assert_eq!(s[0].categoria, Categoria::StaticClicking);
+        // Lo standard di Carlo (22/11/2026): tutti da 30 secondi.
+        assert!(s.iter().all(|x| x.regole.durata_ms == 30_000.0), "durata");
         let cat: Vec<usize> =
             s.iter().map(|x| Categoria::TUTTE.iter().position(|c| *c == x.categoria).unwrap()).collect();
         assert!(cat.windows(2).all(|w| w[0] <= w[1]), "{cat:?}");
@@ -493,53 +542,92 @@ beccheggio_max_gradi = 10
         id.dedup();
         nomi.sort();
         nomi.dedup();
-        assert_eq!((id.len(), nomi.len()), (26, 26));
-        // Ogni difficoltà c'è, e il tracking sta tutto nella sua categoria.
-        for d in Difficolta::TUTTE {
-            assert!(s.iter().any(|x| x.difficolta == d), "nessuno {d:?}");
+        assert_eq!((id.len(), nomi.len()), (25, 25));
+        for nome in [
+            "1wall6targets TE",
+            "Tile Frenzy",
+            "voxTargetSwitch",
+            "1wall5targets_pasu",
+            "SmoothBot",
+            "Whisphere",
+        ] {
+            assert!(s.iter().any(|x| x.nome == nome), "manca {nome}");
         }
-        assert!(s.iter().all(|x| x.regole.tracking() == (x.categoria == Categoria::Tracking)));
-        assert!(s.iter().all(|s| s.regole.durata_ms == 30_000.0));
-        assert!(s.iter().all(|s| !s.descrizione.is_empty() && s.file.is_none()));
+        // Il tracking sta nelle due categorie di tracking; il Target Switching ha bersagli con vita.
+        for x in &s {
+            let tracking = matches!(x.categoria, Categoria::SmoothTracking | Categoria::ReactiveTracking);
+            assert_eq!(x.regole.tracking(), tracking, "{}", x.nome);
+            assert_eq!(x.regole.vita > 1, x.categoria == Categoria::TargetSwitching, "{}", x.nome);
+            assert!(!x.descrizione.is_empty() && x.file.is_none());
+        }
+        assert!(
+            s.iter()
+                .filter(|x| x.categoria == Categoria::StaticClicking)
+                .all(|x| x.regole.movimento == TipoMovimento::Fermo)
+        );
     }
 
+    /// Due scenari della stessa categoria sono "simili" se hanno lo stesso numero di sfere, la stessa vita, lo stesso
+    /// moto e raggio, velocità, zona, distanza e cambi di direzione quasi uguali: la libreria non ne deve avere.
     #[test]
-    fn i_cinque_nuovi_hanno_le_regole_chieste() {
+    fn nella_libreria_non_ci_sono_due_scenari_quasi_uguali() {
         let s = di_aimpro();
-        let r = |id: &str| s.iter().find(|s| s.id == id).unwrap().regole;
-        let (deriva, filo, guizzo, terna, sciame) =
-            (r("deriva"), r("filo"), r("guizzo"), r("terna"), r("sciame"));
-        // Flick con sfere in movimento lento.
-        assert_eq!(
-            (deriva.punteggio, deriva.sfere, deriva.movimento),
-            (Punteggio::Colpi, 1, TipoMovimento::Lineare)
-        );
-        assert!(deriva.velocita > 0.0 && deriva.velocita < filo.velocita);
-        // Tracking preciso: sfera piccola, moto regolare.
-        assert_eq!((filo.punteggio, filo.movimento), (Punteggio::Tracking, TipoMovimento::Lineare));
-        assert!(filo.raggio < r("scatto").raggio);
-        // Tracking reattivo: cambi di direzione improvvisi.
-        assert_eq!((guizzo.punteggio, guizzo.movimento), (Punteggio::Tracking, TipoMovimento::Casuale));
-        // Cambio di bersaglio con 3 sfere ferme e con 3 in movimento.
-        assert_eq!(
-            (terna.punteggio, terna.sfere, terna.movimento),
-            (Punteggio::Colpi, 3, TipoMovimento::Fermo)
-        );
-        assert_eq!(sciame.sfere, 3);
-        assert_ne!(sciame.movimento, TipoMovimento::Fermo);
-        assert!(sciame.velocita > 0.0);
+        let vicini = |a: f64, b: f64| (a - b).abs() <= 0.25 * a.abs().max(b.abs()).max(1e-9);
+        for (i, a) in s.iter().enumerate() {
+            for b in &s[i + 1..] {
+                let (x, y) = (a.regole, b.regole);
+                let simili = a.categoria == b.categoria
+                    && x.sfere == y.sfere
+                    && x.movimento == y.movimento
+                    && x.vita == y.vita
+                    && vicini(x.raggio, y.raggio)
+                    && vicini(x.velocita, y.velocita)
+                    && vicini(x.imbardata_max, y.imbardata_max)
+                    && vicini(x.beccheggio_max - x.beccheggio_min, y.beccheggio_max - y.beccheggio_min)
+                    && (x.beccheggio_max + x.beccheggio_min - y.beccheggio_max - y.beccheggio_min).abs()
+                        < 0.1
+                    && vicini(x.distanza, y.distanza)
+                    && vicini(x.cambio_max_ms, y.cambio_max_ms)
+                    && vicini(x.ritardo_max_ms, y.ritardo_max_ms);
+                assert!(!simili, "{} e {} sono quasi uguali", a.nome, b.nome);
+            }
+        }
     }
 
     #[test]
-    fn scatto_resta_quello_di_prima() {
-        let s = di_aimpro().into_iter().find(|s| s.id == "scatto").unwrap();
-        let r = s.regole;
+    fn gli_scenari_di_prova_hanno_le_regole_di_prima() {
+        let s = di_prova();
+        let r = |id: &str| s.iter().find(|s| s.id == id).unwrap().regole;
+        let (scatto, deriva, filo, guizzo, terna, sciame) =
+            (r("scatto"), r("deriva"), r("filo"), r("guizzo"), r("terna"), r("sciame"));
         let g = f64::to_radians;
-        assert_eq!(s.id, "scatto");
-        assert_eq!((r.sfere, r.raggio, r.distanza, r.movimento), (1, 0.4, 12.0, TipoMovimento::Fermo));
-        assert_eq!((r.imbardata_max, r.beccheggio_min, r.beccheggio_max), (g(40.0), g(-10.0), g(20.0)));
-        assert_eq!(r.distanza_minima, g(10.0));
-        assert_eq!(r.punteggio, Punteggio::Colpi);
+        assert_eq!(
+            (scatto.sfere, scatto.raggio, scatto.distanza, scatto.movimento),
+            (1, 0.4, 12.0, TipoMovimento::Fermo)
+        );
+        assert_eq!(
+            (scatto.imbardata_max, scatto.beccheggio_min, scatto.beccheggio_max),
+            (g(40.0), g(-10.0), g(20.0))
+        );
+        assert_eq!((deriva.sfere, deriva.movimento), (1, TipoMovimento::Lineare));
+        assert!(deriva.velocita > 0.0 && deriva.velocita < filo.velocita);
+        assert_eq!((filo.punteggio, filo.movimento), (Punteggio::Tracking, TipoMovimento::Lineare));
+        assert_eq!((guizzo.punteggio, guizzo.movimento), (Punteggio::Tracking, TipoMovimento::Casuale));
+        assert_eq!((terna.sfere, terna.movimento), (3, TipoMovimento::Fermo));
+        assert_eq!(sciame.sfere, 3);
+        assert!(s.iter().all(|s| s.regole.durata_ms == 30_000.0 && s.regole.vita == 1));
+    }
+
+    #[test]
+    fn la_vita_vale_solo_negli_scenari_a_colpi() {
+        let t = MIO.replace("raggio = 0.5", "raggio = 0.5\nvita = 5");
+        assert_eq!(leggi(&t).unwrap().regole.vita, 5);
+        assert!(leggi(&t).unwrap().regole.raffica());
+        assert_eq!(leggi(&t).unwrap().categoria, Categoria::TargetSwitching, "due sfere con vita");
+        assert!(leggi(&MIO.replace("raggio = 0.5", "raggio = 0.5\nvita = 0")).unwrap_err().contains("vita"));
+        let tracking = t.replace("punteggio = \"colpi\"", "punteggio = \"tracking\"");
+        assert!(leggi(&tracking).unwrap_err().contains("vita"));
+        assert_eq!(leggi(MIO).unwrap().regole.vita, 1, "di base un clic basta");
     }
 
     #[test]
@@ -558,11 +646,11 @@ beccheggio_max_gradi = 10
         std::fs::write(d.join("nota.txt"), "non è uno scenario").unwrap();
         let (s, avvisi) = carica(&d);
         assert!(avvisi.is_empty(), "{avvisi:?}");
-        assert_eq!(s.len(), 27);
-        assert_eq!(s[26].id, "mio");
-        assert_eq!(s[26].file.as_deref(), Some(d.join("mio.toml").as_path()));
-        assert_eq!(s[26].categoria, Categoria::Cambio, "senza categoria: dalle regole (due sfere)");
-        assert_eq!(s[26].difficolta, Difficolta::Media);
+        assert_eq!(s.len(), 26);
+        assert_eq!(s[25].id, "mio");
+        assert_eq!(s[25].file.as_deref(), Some(d.join("mio.toml").as_path()));
+        assert_eq!(s[25].categoria, Categoria::StaticClicking, "senza categoria: dalle regole (sfere ferme)");
+        assert_eq!(s[25].difficolta, Difficolta::Media);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -571,13 +659,13 @@ beccheggio_max_gradi = 10
         let d = cartella_di_prova("rovinati");
         std::fs::write(d.join("a-rotto.toml"), "id = [non toml").unwrap();
         std::fs::write(d.join("b-fuori.toml"), MIO.replace("raggio = 0.5", "raggio = 50.0")).unwrap();
-        std::fs::write(d.join("c-doppio.toml"), MIO.replace("\"mio\"", "\"scatto\"")).unwrap();
+        std::fs::write(d.join("c-doppio.toml"), MIO.replace("\"mio\"", "\"tile-frenzy\"")).unwrap();
         std::fs::write(d.join("d-futuro.toml"), MIO.replace("formato = 1", "formato = 7")).unwrap();
         std::fs::write(d.join("e-sconosciuto.toml"), format!("colore = \"rosso\"\n{MIO}")).unwrap();
         std::fs::write(d.join("f-buono.toml"), MIO).unwrap();
         let (s, avvisi) = carica(&d);
-        assert_eq!(s.len(), 27, "quelli di aimpro e quello buono");
-        assert_eq!(s[26].id, "mio");
+        assert_eq!(s.len(), 26, "quelli di aimpro e quello buono");
+        assert_eq!(s[25].id, "mio");
         assert_eq!(avvisi.len(), 5, "{avvisi:#?}");
         assert!(avvisi[0].starts_with("scenario a-rotto.toml saltato: riga 1"), "{}", avvisi[0]);
         assert!(avvisi[1].contains("bersagli.raggio = 50"), "{}", avvisi[1]);
@@ -590,7 +678,7 @@ beccheggio_max_gradi = 10
     #[test]
     fn senza_cartella_solo_quelli_di_aimpro() {
         let (s, avvisi) = carica(&std::env::temp_dir().join("aimpro-test-scenari-non-esiste"));
-        assert_eq!((s.len(), avvisi.len()), (26, 0));
+        assert_eq!((s.len(), avvisi.len()), (25, 0));
     }
 
     #[test]
@@ -609,12 +697,12 @@ beccheggio_max_gradi = 10
         let p = Parametri { dimensione: 9.0, velocita: f64::NAN }.normalizzati();
         assert_eq!((p.dimensione, p.velocita), (2.0, 1.0));
         assert_eq!(Parametri { dimensione: 0.849_999, velocita: 0.1 }.normalizzati().dimensione, 0.85);
-        let r = di_aimpro().into_iter().find(|s| s.id == "deriva").unwrap().regole;
+        let r = di_prova().into_iter().find(|s| s.id == "deriva").unwrap().regole;
         let c = r.con(Parametri { dimensione: 1.5, velocita: 2.0 });
         assert!((c.raggio - r.raggio * 1.5).abs() < 1e-12 && (c.velocita - r.velocita * 2.0).abs() < 1e-12);
         // Con le sfere ferme la velocità non conta: il giro resta standard.
         let veloce = Parametri { dimensione: 1.0, velocita: 1.5 };
-        let scatto = di_aimpro().into_iter().find(|s| s.id == "scatto").unwrap().regole;
+        let scatto = di_prova().into_iter().find(|s| s.id == "scatto").unwrap().regole;
         assert!(scatto.parametri_che_valgono(veloce).standard());
         assert!(!r.parametri_che_valgono(veloce).standard());
     }

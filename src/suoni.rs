@@ -1,4 +1,4 @@
-//! I suoni di colpo, errore e comparsa: originali, sintetizzati qui all'avvio (niente file né suoni di altri), e
+//! I suoni del giro (sparo, raffica, colpo, errore, comparsa): originali, sintetizzati qui all'avvio (niente file né suoni di altri), e
 //! riprodotti da un thread audio tutto suo con WASAPI in modalità condivisa.
 //!
 //! Il frame del giro non aspetta niente: `suona` incrementa un contatore atomico e, solo se il thread audio dorme,
@@ -11,48 +11,227 @@
 //! converte in quello del dispositivo (`AUTOCONVERTPCM`).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
 
+/// Quando suona qualcosa nel giro. Ogni evento suona il timbro scelto nelle impostazioni (o niente): qualunque
+/// timbro va bene per qualunque evento (Carlo, 06/12/2026: "non devono essere per forza riconducibili ad armi").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suono {
-    Colpo = 0,
-    Errore = 1,
-    Comparsa = 2,
+    /// Un clic negli scenari a clic.
+    Sparo = 0,
+    /// Un colpo della raffica nel tracking (tasto tenuto giù).
+    Raffica = 1,
+    /// Un bersaglio colpito (nel tracking, un colpo della raffica finito sulla sfera).
+    Colpo = 2,
+    /// Un clic a vuoto.
+    Errore = 3,
+    /// Una sfera che compare.
+    Comparsa = 4,
 }
+
+pub const EVENTI: usize = 5;
+
+impl Suono {
+    pub const TUTTI: [Suono; EVENTI] =
+        [Suono::Sparo, Suono::Raffica, Suono::Colpo, Suono::Errore, Suono::Comparsa];
+}
+
+/// Il catalogo dei timbri, tutti originali e sintetizzati qui, morbidi (seni puri, attacco di qualche
+/// millisecondo, un passa basso su tutto) e alla stessa intensità percepita. I nomi sono in inglese, come nel menu.
+pub const TIMBRI: [&str; 36] = [
+    "Blip",
+    "Blip Low",
+    "Blip High",
+    "Boop",
+    "Beep",
+    "Pop",
+    "Bubble",
+    "Drop",
+    "Tick",
+    "Tock",
+    "Tap",
+    "Knock",
+    "Wood",
+    "Click Soft",
+    "Snap",
+    "Pluck",
+    "Pluck Low",
+    "Marimba",
+    "Kalimba",
+    "Bell",
+    "Bell Soft",
+    "Ding",
+    "Chime",
+    "Glass",
+    "Coin",
+    "Sparkle",
+    "Ping",
+    "Sonar",
+    "Laser Soft",
+    "Pew",
+    "Zap",
+    "Chirp",
+    "Whoosh",
+    "Puff",
+    "Thump",
+    "Thud",
+];
 
 pub const FREQUENZA: u32 = 48_000;
 const CANALI: usize = 2;
 /// Voci che suonano insieme al massimo: oltre, la più vecchia lascia il posto.
 const VOCI: usize = 16;
+/// Nessun timbro scelto per un evento.
+const SPENTO: u8 = u8::MAX;
+
+/// Il nome che vuol dire "nessun suono".
+pub const NESSUNO: &str = "Off";
+
+/// L'indice nel catalogo del timbro `nome` (senza badare alle maiuscole).
+pub fn indice(nome: &str) -> Option<usize> {
+    TIMBRI.iter().position(|n| n.eq_ignore_ascii_case(nome))
+}
 
 // ---------------------------------------------------------------- sintesi
 
-/// Un suono come campioni mono a `frequenza`, fra -1 e 1, con l'inizio e la fine a zero (niente clic).
-pub fn genera(s: Suono, frequenza: u32) -> Vec<f32> {
-    // (durata s, frequenza iniziale e finale Hz, attacco s, decadimento s, ampiezza, peso dell'armonica)
-    let (durata, f0, f1, attacco, decadimento, ampiezza, armonica) = match s {
-        // Un "tic" chiaro e breve, che scende appena di tono.
-        Suono::Colpo => (0.075, 1500.0, 1050.0, 0.0015, 0.018, 0.55, 0.3),
-        // Un tonfo basso e sordo.
-        Suono::Errore => (0.11, 210.0, 130.0, 0.003, 0.035, 0.5, 0.15),
-        // Un "blip" leggero che sale.
-        Suono::Comparsa => (0.06, 680.0, 980.0, 0.004, 0.02, 0.22, 0.0),
-    };
+/// Un tono puro: frequenza che scivola da `f0` a `f1` sulla durata, che parte dopo `ritardo` secondi.
+#[derive(Clone, Copy)]
+struct Tono {
+    f0: f64,
+    f1: f64,
+    ritardo: f64,
+    attacco: f64,
+    decadimento: f64,
+    ampiezza: f64,
+}
+
+/// Un soffio di rumore bianco, ammorbidito da un passa basso (verso 0 più cupo).
+#[derive(Clone, Copy)]
+struct Rumore {
+    ampiezza: f64,
+    attacco: f64,
+    decadimento: f64,
+    passa_basso: f64,
+}
+
+const fn t(f0: f64, f1: f64, decadimento: f64, ampiezza: f64) -> Tono {
+    Tono { f0, f1, ritardo: 0.0, attacco: 0.002, decadimento, ampiezza }
+}
+
+const fn dopo(ritardo: f64, x: Tono) -> Tono {
+    Tono { ritardo, ..x }
+}
+
+const fn r(ampiezza: f64, decadimento: f64, passa_basso: f64) -> Rumore {
+    Rumore { ampiezza, attacco: 0.001, decadimento, passa_basso }
+}
+
+/// Durata, toni e rumore di ogni timbro del catalogo.
+fn ricetta(i: usize) -> (f64, Vec<Tono>, Option<Rumore>) {
+    match TIMBRI[i] {
+        "Blip" => (0.07, vec![t(880.0, 1180.0, 0.025, 1.0)], None),
+        "Blip Low" => (0.08, vec![t(440.0, 560.0, 0.03, 1.0)], None),
+        "Blip High" => (0.06, vec![t(1600.0, 2000.0, 0.02, 1.0)], None),
+        "Boop" => (0.1, vec![t(520.0, 380.0, 0.04, 1.0)], None),
+        "Beep" => (0.09, vec![Tono { attacco: 0.004, ..t(1000.0, 1000.0, 0.06, 1.0) }], None),
+        "Pop" => (0.06, vec![t(300.0, 900.0, 0.015, 1.0)], None),
+        "Bubble" => (0.12, vec![t(400.0, 1100.0, 0.04, 1.0)], None),
+        "Drop" => (0.1, vec![t(900.0, 1600.0, 0.03, 1.0), t(1800.0, 3200.0, 0.015, 0.2)], None),
+        "Tick" => (0.04, vec![t(2400.0, 2400.0, 0.006, 1.0)], None),
+        "Tock" => (0.06, vec![t(900.0, 800.0, 0.012, 1.0), t(2600.0, 2600.0, 0.006, 0.3)], None),
+        "Tap" => (0.035, vec![t(1200.0, 1100.0, 0.006, 0.5)], Some(r(0.5, 0.006, 0.35))),
+        "Knock" => (0.08, vec![t(220.0, 180.0, 0.02, 1.0), t(540.0, 520.0, 0.012, 0.4)], None),
+        "Wood" => (0.09, vec![t(700.0, 690.0, 0.025, 1.0), t(1900.0, 1880.0, 0.012, 0.35)], None),
+        "Click Soft" => (0.03, vec![], Some(r(1.0, 0.003, 0.5))),
+        "Snap" => (0.04, vec![t(1800.0, 1800.0, 0.004, 0.3)], Some(r(0.7, 0.004, 0.7))),
+        "Pluck" => (
+            0.25,
+            vec![t(660.0, 655.0, 0.08, 1.0), t(1320.0, 1310.0, 0.04, 0.3), t(1980.0, 1970.0, 0.02, 0.15)],
+            None,
+        ),
+        "Pluck Low" => (0.3, vec![t(330.0, 328.0, 0.1, 1.0), t(660.0, 656.0, 0.05, 0.35)], None),
+        "Marimba" => (0.35, vec![t(523.0, 523.0, 0.12, 1.0), t(2092.0, 2092.0, 0.03, 0.35)], None),
+        "Kalimba" => (0.4, vec![t(784.0, 784.0, 0.15, 1.0), t(4630.0, 4630.0, 0.02, 0.25)], None),
+        "Bell" => (
+            0.6,
+            vec![t(1046.0, 1046.0, 0.25, 1.0), t(2887.0, 2887.0, 0.12, 0.4), t(5650.0, 5650.0, 0.06, 0.2)],
+            None,
+        ),
+        "Bell Soft" => (0.5, vec![t(660.0, 660.0, 0.2, 1.0), t(1822.0, 1822.0, 0.1, 0.3)], None),
+        "Ding" => (0.4, vec![t(1320.0, 1320.0, 0.15, 1.0), t(2640.0, 2640.0, 0.07, 0.25)], None),
+        "Chime" => (0.5, vec![t(880.0, 880.0, 0.18, 1.0), dopo(0.06, t(1320.0, 1320.0, 0.16, 0.8))], None),
+        "Glass" => (0.35, vec![t(2200.0, 2200.0, 0.12, 1.0), t(5300.0, 5300.0, 0.05, 0.3)], None),
+        "Coin" => (0.3, vec![t(988.0, 988.0, 0.05, 1.0), dopo(0.07, t(1319.0, 1319.0, 0.15, 1.0))], None),
+        "Sparkle" => (
+            0.25,
+            vec![
+                t(2600.0, 2600.0, 0.04, 1.0),
+                dopo(0.04, t(3300.0, 3300.0, 0.05, 0.7)),
+                dopo(0.08, t(4000.0, 4000.0, 0.05, 0.5)),
+            ],
+            None,
+        ),
+        "Ping" => (0.3, vec![t(1760.0, 1760.0, 0.1, 1.0)], None),
+        "Sonar" => (0.5, vec![Tono { attacco: 0.006, ..t(1200.0, 1150.0, 0.2, 1.0) }], None),
+        "Laser Soft" => (0.12, vec![t(1800.0, 600.0, 0.05, 0.7)], None),
+        "Pew" => (0.1, vec![t(1400.0, 350.0, 0.035, 1.0)], None),
+        "Zap" => (0.08, vec![t(900.0, 2400.0, 0.03, 0.7)], None),
+        "Chirp" => (0.06, vec![t(2000.0, 3200.0, 0.02, 1.0)], None),
+        "Whoosh" => (0.2, vec![], Some(Rumore { attacco: 0.03, ..r(1.0, 0.06, 0.06) })),
+        "Puff" => (0.08, vec![], Some(r(1.0, 0.02, 0.15))),
+        "Thump" => (0.12, vec![t(160.0, 110.0, 0.04, 1.0)], None),
+        "Thud" => (0.12, vec![t(120.0, 80.0, 0.05, 1.0)], Some(r(0.3, 0.01, 0.1))),
+        n => unreachable!("timbro senza ricetta: {n}"),
+    }
+}
+
+/// Il timbro `i` del catalogo come campioni mono a `frequenza`, con l'inizio e la fine a zero (niente clic). Tutti
+/// i timbri escono alla stessa intensità (valore efficace dei primi 60 ms), con il picco al più a 0,6: lontani dal
+/// pieno, perché a volume alto non stanchino l'orecchio. Il rumore viene da un generatore fisso: lo stesso timbro
+/// suona sempre uguale.
+pub fn genera(i: usize, frequenza: u32) -> Vec<f32> {
+    let (durata, toni, rumore) = ricetta(i);
     let fr = f64::from(frequenza);
     let n = (durata * fr) as usize;
     let dissolvenza = (0.005 * fr) as usize;
-    let mut fase = 0.0f64;
+    let mut fasi = vec![0.0f64; toni.len()];
+    let mut seme = 0x2545_f491_4f6c_dd1du64;
+    let mut filtrato = 0.0f64;
+    // Un passa basso a circa 7 kHz su tutto: toglie gli spigoli.
+    let morbido = 1.0 - (-std::f64::consts::TAU * 7000.0 / fr).exp();
+    let mut uscita_morbida = 0.0f64;
     let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let t = i as f64 / fr;
-        let f = f0 + (f1 - f0) * (t / durata);
-        fase += std::f64::consts::TAU * f / fr;
-        let inviluppo = (1.0 - (-t / attacco).exp()) * (-t / decadimento).exp();
-        let coda = if i + dissolvenza >= n { (n - i) as f64 / dissolvenza as f64 } else { 1.0 };
-        let onda = fase.sin() + armonica * (2.0 * fase).sin();
-        out.push((ampiezza * inviluppo * coda * onda / (1.0 + armonica)) as f32);
+    for k in 0..n {
+        let tempo = k as f64 / fr;
+        let mut v = 0.0;
+        for (x, fase) in toni.iter().zip(fasi.iter_mut()) {
+            let tt = tempo - x.ritardo;
+            if tt < 0.0 {
+                continue;
+            }
+            let f = x.f0 + (x.f1 - x.f0) * (tempo / durata);
+            *fase += std::f64::consts::TAU * f / fr;
+            let inviluppo = (1.0 - (-tt / x.attacco).exp()) * (-tt / x.decadimento).exp();
+            v += x.ampiezza * inviluppo * fase.sin();
+        }
+        if let Some(r) = rumore {
+            seme ^= seme << 13;
+            seme ^= seme >> 7;
+            seme ^= seme << 17;
+            let bianco = (seme >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0;
+            filtrato += r.passa_basso * (bianco - filtrato);
+            let inviluppo = (1.0 - (-tempo / r.attacco).exp()) * (-tempo / r.decadimento).exp();
+            v += r.ampiezza * inviluppo * filtrato / r.passa_basso.sqrt().max(0.2);
+        }
+        uscita_morbida += morbido * (v - uscita_morbida);
+        let coda = if k + dissolvenza >= n { (n - k) as f64 / dissolvenza as f64 } else { 1.0 };
+        out.push(uscita_morbida * coda);
     }
-    out
+    let finestra = out.len().min((0.06 * fr) as usize).max(1);
+    let efficace = (out[..finestra].iter().map(|v| v * v).sum::<f64>() / finestra as f64).sqrt();
+    let picco = out.iter().fold(0f64, |m, v| m.max(v.abs()));
+    let scala = if efficace > 0.0 { (0.16 / efficace).min(0.6 / picco.max(1e-9)) } else { 0.0 };
+    out.into_iter().map(|v| (v * scala) as f32).collect()
 }
 
 /// Il guadagno per un volume da 0 a 100: al quadrato, come lo sente l'orecchio.
@@ -106,7 +285,10 @@ pub fn aggiungi(voci: &mut [Voce], suono: usize) {
 
 /// Quello che il frame e il menu vedono del thread audio.
 pub struct Suoni {
-    richieste: [AtomicU32; 3],
+    /// Le richieste per timbro del catalogo.
+    richieste: [AtomicU32; TIMBRI.len()],
+    /// Per ogni evento, l'indice del timbro scelto (`SPENTO` = niente).
+    scelta: [AtomicU8; EVENTI],
     /// Il volume (0-100) in bit di f32; 0 o `acceso` falso = niente richieste.
     volume: AtomicU32,
     acceso: AtomicBool,
@@ -123,7 +305,8 @@ impl Suoni {
     /// Senza thread né dispositivo (per i test e se l'audio non parte).
     pub fn muti() -> Arc<Self> {
         Arc::new(Suoni {
-            richieste: [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+            richieste: std::array::from_fn(|_| AtomicU32::new(0)),
+            scelta: std::array::from_fn(|_| AtomicU8::new(SPENTO)),
             volume: AtomicU32::new(0f32.to_bits()),
             acceso: AtomicBool::new(false),
             dorme: AtomicBool::new(false),
@@ -133,9 +316,10 @@ impl Suoni {
         })
     }
 
-    pub fn avvia(acceso: bool, volume: f64) -> Arc<Self> {
+    pub fn avvia(acceso: bool, volume: f64, scelta: &[&str; EVENTI]) -> Arc<Self> {
         let s = Suoni::muti();
         s.imposta(acceso, volume);
+        s.scegli(scelta);
         // Il thread parte subito ma dorme: WASAPI si apre alla prima richiesta.
         let evento = unsafe { windows::Win32::System::Threading::CreateEventW(None, false, false, None) };
         match evento {
@@ -161,6 +345,14 @@ impl Suoni {
         self.acceso.store(acceso && volume > 0.0, Ordering::Release);
     }
 
+    /// I timbri scelti, uno per evento nell'ordine di `Suono::TUTTI` (un nome che non c'è, o "Off", è niente).
+    pub fn scegli(&self, nomi: &[&str; EVENTI]) {
+        for (e, nome) in Suono::TUTTI.iter().zip(nomi) {
+            let i = indice(nome).map_or(SPENTO, |i| i as u8);
+            self.scelta[*e as usize].store(i, Ordering::Release);
+        }
+    }
+
     fn volume(&self) -> f64 {
         f64::from(f32::from_bits(self.volume.load(Ordering::Acquire)))
     }
@@ -168,10 +360,19 @@ impl Suoni {
     /// Dal frame: niente attese, niente allocazioni.
     #[inline]
     pub fn suona(&self, s: Suono) {
-        if !self.acceso.load(Ordering::Relaxed) {
+        let i = self.scelta[s as usize].load(Ordering::Relaxed);
+        if i != SPENTO {
+            self.suona_timbro(usize::from(i));
+        }
+    }
+
+    /// Il timbro `i` del catalogo (anche per "Senti" nelle impostazioni).
+    #[inline]
+    pub fn suona_timbro(&self, i: usize) {
+        if !self.acceso.load(Ordering::Relaxed) || i >= TIMBRI.len() {
             return;
         }
-        self.richieste[s as usize].fetch_add(1, Ordering::SeqCst);
+        self.richieste[i].fetch_add(1, Ordering::SeqCst);
         if self.dorme.load(Ordering::SeqCst) {
             let h = self.sveglia.load(Ordering::Acquire);
             if h != 0 {
@@ -213,7 +414,9 @@ mod wasapi {
         }
     }
 
-    use super::{CANALI, FREQUENZA, Suoni, VOCI, Voce, aggiungi, genera, guadagno, mescola};
+    use super::{CANALI, FREQUENZA, Suoni, TIMBRI, VOCI, Voce, aggiungi, genera, guadagno, mescola};
+
+    type Visti = [u32; TIMBRI.len()];
 
     /// 20 ms di buffer, in unità da 100 ns.
     const BUFFER_100NS: i64 = 200_000;
@@ -221,13 +424,13 @@ mod wasapi {
     const SILENZIO_MS: u32 = 3000;
 
     /// Ci sono richieste non ancora viste?
-    fn nuove_richieste(s: &Suoni, visti: &[u32; 3]) -> bool {
+    fn nuove_richieste(s: &Suoni, visti: &Visti) -> bool {
         s.richieste.iter().zip(visti).any(|(r, v)| r.load(Ordering::SeqCst) != *v)
     }
 
     /// Dorme finché non arriva una richiesta: prima si dice, poi si ricontrolla, così una richiesta arrivata in
     /// mezzo non si perde.
-    fn dormi(s: &Suoni, visti: &[u32; 3], sveglia: HANDLE) {
+    fn dormi(s: &Suoni, visti: &Visti, sveglia: HANDLE) {
         s.dorme.store(true, Ordering::SeqCst);
         // Un SetEvent rimasto acceso senza richieste nuove (due suoni nello stesso frame) non apre WASAPI per niente.
         while !nuove_richieste(s, visti) {
@@ -243,12 +446,9 @@ mod wasapi {
         // lavora pochi microsecondi ogni 10 ms e dorme il resto.
         let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
         let sveglia = HANDLE(s.sveglia.load(Ordering::Acquire) as *mut core::ffi::c_void);
-        let campioni = [
-            genera(super::Suono::Colpo, FREQUENZA),
-            genera(super::Suono::Errore, FREQUENZA),
-            genera(super::Suono::Comparsa, FREQUENZA),
-        ];
-        let mut visti = [0u32; 3];
+        // Tutto il catalogo, una volta: circa 2 secondi di suono in tutto, meno di 400 KB.
+        let campioni: Vec<Vec<f32>> = (0..TIMBRI.len()).map(|i| genera(i, FREQUENZA)).collect();
+        let mut visti: Visti = [0; TIMBRI.len()];
         // Fuori dal flusso: se l'uscita si rompe a metà, i suoni già presi ripartono sull'uscita nuova.
         let mut voci = [Voce::default(); VOCI];
         loop {
@@ -283,9 +483,9 @@ mod wasapi {
     /// Un flusso, dall'apertura alla chiusura dopo il silenzio. `aperto` diventa vero quando il flusso è partito.
     fn flusso(
         s: &Suoni,
-        visti: &mut [u32; 3],
+        visti: &mut Visti,
         voci: &mut [Voce; VOCI],
-        campioni: &[Vec<f32>; 3],
+        campioni: &[Vec<f32>],
         aperto: &mut bool,
     ) -> Result<(), String> {
         let e = |cosa: &'static str| move |x: windows::core::Error| format!("{cosa}: {x}");
@@ -391,16 +591,31 @@ mod test {
     use super::*;
 
     #[test]
-    fn i_suoni_stanno_fra_meno_1_e_1_e_non_fanno_clic() {
-        for s in [Suono::Colpo, Suono::Errore, Suono::Comparsa] {
-            let c = genera(s, FREQUENZA);
-            assert!(c.len() > 1000 && c.len() < FREQUENZA as usize / 5, "{s:?} {}", c.len());
-            assert!(c.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+    fn tutti_i_timbri_sono_morbidi_e_non_fanno_clic() {
+        for (i, nome) in TIMBRI.iter().enumerate() {
+            let c = genera(i, FREQUENZA);
+            assert!(c.len() > 1000 && c.len() < FREQUENZA as usize, "{nome} {}", c.len());
+            assert!(c.iter().all(|v| v.is_finite() && v.abs() <= 0.601), "{nome}");
             // Inizio e fine a zero: niente scatto quando parte o finisce.
-            assert!(c[0].abs() < 0.01 && c[c.len() - 1].abs() < 0.01, "{s:?}");
+            assert!(c[0].abs() < 0.01 && c[c.len() - 1].abs() < 0.01, "{nome}");
             let picco = c.iter().fold(0f32, |m, v| m.max(v.abs()));
-            assert!(picco > 0.1, "{s:?} quasi muto: {picco}");
+            assert!(picco > 0.1, "{nome} quasi muto: {picco}");
         }
+    }
+
+    #[test]
+    fn i_timbri_sono_tutti_diversi_e_si_trovano_per_nome() {
+        let c: Vec<Vec<f32>> = (0..TIMBRI.len()).map(|i| genera(i, FREQUENZA)).collect();
+        for i in 0..c.len() {
+            for j in i + 1..c.len() {
+                assert_ne!(c[i], c[j], "{} e {}", TIMBRI[i], TIMBRI[j]);
+            }
+        }
+        assert!(TIMBRI.len() >= 30);
+        assert_eq!(indice("blip"), Some(0));
+        assert_eq!(indice("Bell Soft"), TIMBRI.iter().position(|n| *n == "Bell Soft"));
+        assert_eq!(indice(NESSUNO), None);
+        assert_eq!(indice("Pistol"), None);
     }
 
     fn passaggi_per_zero(c: &[f32]) -> usize {
@@ -408,14 +623,13 @@ mod test {
     }
 
     #[test]
-    fn colpo_acuto_errore_grave() {
-        let colpo = genera(Suono::Colpo, FREQUENZA);
-        let errore = genera(Suono::Errore, FREQUENZA);
+    fn tick_acuto_e_thump_grave() {
+        let colpo = genera(indice("Tick").unwrap(), FREQUENZA);
+        let errore = genera(indice("Thump").unwrap(), FREQUENZA);
         // Passaggi per zero al secondo: circa il doppio della frequenza.
         let hz = |c: &[f32]| passaggi_per_zero(c) as f64 / (c.len() as f64 / f64::from(FREQUENZA)) / 2.0;
         assert!(hz(&colpo) > 900.0, "{}", hz(&colpo));
         assert!(hz(&errore) < 260.0, "{}", hz(&errore));
-        assert!(colpo != genera(Suono::Comparsa, FREQUENZA));
     }
 
     #[test]
@@ -455,6 +669,7 @@ mod test {
     #[test]
     fn spenti_non_si_chiede_niente() {
         let s = Suoni::muti();
+        s.scegli(&["Blip", "Tap", "Tick", "Thump", "Drop"]);
         s.suona(Suono::Colpo);
         assert_eq!(s.richieste_totali(), 0);
         s.imposta(true, 60.0);
@@ -464,5 +679,28 @@ mod test {
         s.imposta(true, 0.0);
         s.suona(Suono::Colpo);
         assert_eq!(s.richieste_totali(), 2, "volume a 0 vale spento");
+    }
+
+    #[test]
+    fn ogni_evento_suona_il_suo_timbro_e_off_niente() {
+        let s = Suoni::muti();
+        s.imposta(true, 60.0);
+        s.scegli(&["Pew", "Tap", "Ding", "Off", "Chime"]);
+        s.suona(Suono::Sparo);
+        s.suona(Suono::Raffica);
+        s.suona(Suono::Raffica);
+        s.suona(Suono::Colpo);
+        s.suona(Suono::Errore);
+        let r = |nome: &str| {
+            let i = TIMBRI.iter().position(|n| *n == nome).unwrap();
+            s.richieste[i].load(Ordering::SeqCst)
+        };
+        assert_eq!((r("Pew"), r("Tap"), r("Ding"), r("Thump")), (1, 2, 1, 0));
+        assert_eq!(s.richieste_totali(), 4);
+        // Un nome sconosciuto vale Off.
+        s.scegli(&["Pistol", "nessuno", "Tick", "Thump", "Blip"]);
+        s.suona(Suono::Sparo);
+        s.suona(Suono::Raffica);
+        assert_eq!(s.richieste_totali(), 4);
     }
 }

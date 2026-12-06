@@ -45,17 +45,21 @@ pub struct Config {
     pub mirino: Mirino,
     pub bersagli: ColoriBersaglio,
     pub tema: Tema,
-    /// I suoni di colpo, errore e comparsa.
+    /// I suoni del giro (sparo, raffica, colpo, errore, comparsa).
     pub suoni: bool,
     /// Da 0 a 100.
     pub volume: f64,
-    /// L'id dello scenario scelto nel menu (un file vecchio senza il campo prende lo scatto).
+    /// Il timbro di ogni suono, dal catalogo di `suoni.rs` ("Off" = nessuno).
+    pub timbri: Timbri,
+    /// L'id dello scenario scelto nel menu (un file vecchio senza il campo prende il primo della libreria).
     pub scenario: String,
     /// Dimensione e velocità dei bersagli, 1 = come dice lo scenario (fra 0,5 e 2).
     pub dimensione: f64,
     pub velocita: f64,
     /// Gli id degli scenari preferiti, nell'ordine in cui sono stati aggiunti.
     pub preferiti: Vec<String>,
+    /// Le playlist di chi gioca (quelle di aimpro nascono dalla libreria).
+    pub playlist: Vec<crate::playlist::Playlist>,
     /// Punteggio e precisione dal vivo nel giro, in alto a sinistra.
     pub punteggio_dal_vivo: bool,
     /// La pagina del primo avvio (gioco, sensibilità, DPI) è già stata vista. Un file di prima senza il campo l'ha
@@ -102,10 +106,12 @@ impl Config {
             tema: Tema::Grafite,
             suoni: true,
             volume: 50.0,
-            scenario: crate::storico::SCATTO.to_string(),
+            timbri: Timbri::default(),
+            scenario: crate::storico::PREDEFINITO.to_string(),
             dimensione: 1.0,
             velocita: 1.0,
             preferiti: Vec::new(),
+            playlist: Vec::new(),
             punteggio_dal_vivo: true,
             primo_avvio_fatto: false,
         }
@@ -137,6 +143,7 @@ impl Config {
         if !dentro(self.volume, LIMITI_VOLUME) {
             self.volume = p.volume;
         }
+        self.timbri = self.timbri.normalizzati();
         self.variazione = self.variazione.normalizzata();
         self.mirino = self.mirino.normalizzato();
         if !dentro(self.sensibilita, self.gioco.limiti_sensibilita()) {
@@ -154,8 +161,9 @@ impl Config {
         let p = self.parametri().normalizzati();
         (self.dimensione, self.velocita) = (p.dimensione, p.velocita);
         if self.scenario.trim().is_empty() {
-            self.scenario = crate::storico::SCATTO.to_string();
+            self.scenario = crate::storico::PREDEFINITO.to_string();
         }
+        self.playlist = crate::playlist::normalizzate(std::mem::take(&mut self.playlist), &[]);
         let mut visti = Vec::new();
         self.preferiti.retain(|p| {
             !p.is_empty() && !visti.contains(p) && {
@@ -227,6 +235,65 @@ pub fn salva(percorso: &Path, c: &Config) -> std::io::Result<()> {
     std::fs::rename(&provvisorio, percorso)
 }
 
+/// Il timbro scelto per ogni suono del giro, per nome (in inglese, come nel catalogo).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Timbri {
+    /// Il clic negli scenari a clic.
+    pub sparo: String,
+    /// La raffica col tasto tenuto giù (tracking, bersagli con vita).
+    pub raffica: String,
+    pub colpo: String,
+    pub errore: String,
+    pub comparsa: String,
+}
+
+impl Default for Timbri {
+    fn default() -> Self {
+        Timbri {
+            sparo: "Blip".into(),
+            raffica: "Tap".into(),
+            colpo: "Pop".into(),
+            errore: "Thump".into(),
+            comparsa: crate::suoni::NESSUNO.into(),
+        }
+    }
+}
+
+impl Timbri {
+    /// Nell'ordine di `Suono::TUTTI`.
+    pub fn nomi(&self) -> [&str; crate::suoni::EVENTI] {
+        [&self.sparo, &self.raffica, &self.colpo, &self.errore, &self.comparsa]
+    }
+
+    pub fn di(&mut self, s: crate::suoni::Suono) -> &mut String {
+        use crate::suoni::Suono;
+        match s {
+            Suono::Sparo => &mut self.sparo,
+            Suono::Raffica => &mut self.raffica,
+            Suono::Colpo => &mut self.colpo,
+            Suono::Errore => &mut self.errore,
+            Suono::Comparsa => &mut self.comparsa,
+        }
+    }
+
+    /// Un nome che non è nel catalogo torna al predefinito; "Off" resta.
+    pub fn normalizzati(mut self) -> Self {
+        use crate::suoni::{NESSUNO, Suono, TIMBRI, indice};
+        let base = Timbri::default();
+        for s in Suono::TUTTI {
+            let nome = self.di(s).clone();
+            let giusto = if nome.eq_ignore_ascii_case(NESSUNO) {
+                Some(NESSUNO.to_string())
+            } else {
+                indice(&nome).map(|i| TIMBRI[i].to_string())
+            };
+            *self.di(s) = giusto.unwrap_or_else(|| base.clone().di(s).clone());
+        }
+        self
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -268,10 +335,21 @@ mod test {
             tema: Tema::Sabbia,
             suoni: false,
             volume: 35.0,
-            scenario: "terna".to_string(),
+            timbri: Timbri {
+                sparo: "Pew".into(),
+                raffica: "Tick".into(),
+                colpo: "Glass".into(),
+                errore: "Thud".into(),
+                comparsa: "Off".into(),
+            },
+            scenario: "tile-frenzy".to_string(),
             dimensione: 1.25,
             velocita: 0.75,
-            preferiti: vec!["filo".to_string(), "terna".to_string()],
+            preferiti: vec!["smoothbot".to_string(), "tile-frenzy".to_string()],
+            playlist: vec![crate::playlist::Playlist {
+                nome: "Mia".into(),
+                voci: vec![crate::playlist::Voce { scenario: "tile-frenzy".into(), volte: 3 }],
+            }],
             punteggio_dal_vivo: false,
             primo_avvio_fatto: true,
         };
@@ -401,7 +479,7 @@ controlla_aggiornamenti = false
         .normalizzata();
         assert_eq!(c.moltiplicatore_y, 1.0);
         assert_eq!(c.volume, 50.0);
-        assert_eq!((c.scenario.as_str(), c.dimensione, c.velocita), ("scatto", 2.0, 0.5));
+        assert_eq!((c.scenario.as_str(), c.dimensione, c.velocita), (crate::storico::PREDEFINITO, 2.0, 0.5));
         assert_eq!(c.preferiti, ["a", "b"], "niente doppi né vuoti");
         assert_eq!(c.sensibilita, 0.4);
         assert_eq!(c.fov, 103.0);
@@ -449,7 +527,11 @@ schermo_intero_esclusivo = true
         assert_eq!(avviso, None);
         assert!(c.controlla_aggiornamenti);
         assert!(Config::default().controlla_aggiornamenti, "acceso di base");
-        assert_eq!((c.scenario.as_str(), c.dimensione, c.velocita), ("scatto", 1.0, 1.0), "scenari standard");
+        assert_eq!(
+            (c.scenario.as_str(), c.dimensione, c.velocita),
+            (crate::storico::PREDEFINITO, 1.0, 1.0),
+            "scenari standard"
+        );
         assert!(c.primo_avvio_fatto, "chi aveva già le impostazioni non rivede il primo avvio");
         assert!(c.punteggio_dal_vivo && c.preferiti.is_empty());
         std::fs::write(
@@ -466,5 +548,21 @@ schermo_intero_esclusivo = true
     fn il_percorso_sta_nella_cartella_aimpro() {
         let p = percorso_predefinito();
         assert!(p.ends_with("aimpro/config.toml") || p.ends_with("aimpro\\config.toml"));
+    }
+
+    #[test]
+    fn un_timbro_sconosciuto_torna_al_predefinito_e_off_resta() {
+        let t = Timbri {
+            sparo: "bazooka".into(),
+            raffica: "bell soft".into(),
+            colpo: "Pistol".into(),
+            errore: "off".into(),
+            comparsa: "Chime".into(),
+        }
+        .normalizzati();
+        assert_eq!(t.nomi(), ["Blip", "Bell Soft", "Pop", "Off", "Chime"]);
+        // Un file vecchio senza la sezione prende i predefiniti.
+        let c: Config = toml::from_str("suoni = true").unwrap();
+        assert_eq!(c.timbri, Timbri::default());
     }
 }

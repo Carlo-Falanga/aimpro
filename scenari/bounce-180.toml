@@ -1,0 +1,24 @@
+# Bounce 180: il nome viene da KovaaK's, la meccanica è di aimpro.
+formato = 1
+id = "bounce-180"
+nome = "Bounce 180"
+categoria = "dynamic-clicking"
+difficolta = "difficile"
+descrizione = "Tre sfere veloci che rimbalzano su 160 gradi, anche in alto e in basso."
+durata_s = 30.0
+punteggio = "colpi"
+
+[bersagli]
+numero = 3
+raggio = 0.4
+distanza = 12.0
+distanza_minima_gradi = 20.0
+
+[zona]
+imbardata_gradi = 80.0
+beccheggio_min_gradi = -15.0
+beccheggio_max_gradi = 35.0
+
+[movimento]
+tipo = "lineare"
+velocita_gradi_s = 32.0

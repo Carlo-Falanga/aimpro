@@ -12,7 +12,7 @@ use crate::statistiche::{
     PuntiDeboli, Sessione, Settimane, Sintesi, Statistiche, media_mobile, per_giorno, punti_deboli, sessione,
     settimane, testo_punteggio,
 };
-use crate::storico::{GiroSalvato, SCATTO};
+use crate::storico::{GiroSalvato, PREDEFINITO};
 
 const LARGHEZZA: f32 = 900.0;
 /// Spazio lasciato sotto il contenuto che scorre, per la riga dei file saltati e i pulsanti.
@@ -155,7 +155,7 @@ impl Default for Vista {
     fn default() -> Self {
         Vista {
             scheda: Scheda::Andamento,
-            scenario: SCATTO.to_string(),
+            scenario: PREDEFINITO.to_string(),
             periodo: Periodo::Tutto,
             dettaglio: None,
             calcolo: None,
@@ -707,7 +707,6 @@ pub fn mostra(
     ui.set_max_width(ui.available_width().min(LARGHEZZA));
     let mut aperto = None;
     let mut chiudi = false;
-    ui.label(RichText::new("Statistiche").size(26.0).strong());
     if let Some(d) = &v.dettaglio {
         ui.label(piccolo(&c.nome));
         egui::ScrollArea::vertical()

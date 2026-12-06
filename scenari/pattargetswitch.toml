@@ -1,0 +1,25 @@
+# patTargetSwitch: il nome viene da KovaaK's, la meccanica è di aimpro.
+formato = 1
+id = "pattargetswitch"
+nome = "patTargetSwitch"
+categoria = "target-switching"
+difficolta = "facile"
+descrizione = "Tre sfere lente con spostamenti lunghi: scatto, poi un breve inseguimento finché non cadono."
+durata_s = 30.0
+punteggio = "colpi"
+
+[bersagli]
+numero = 3
+raggio = 0.5
+distanza = 12.0
+distanza_minima_gradi = 20.0
+vita = 6
+
+[zona]
+imbardata_gradi = 80.0
+beccheggio_min_gradi = 0.0
+beccheggio_max_gradi = 15.0
+
+[movimento]
+tipo = "lineare"
+velocita_gradi_s = 9.0
