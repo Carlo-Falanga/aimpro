@@ -6,11 +6,15 @@ possibile, misurata e non stimata.
 È un programma nativo in Rust: il mouse arriva dal Raw Input di Windows (count grezzi, senza accelerazione), la
 grafica va su DirectX 12 con il vsync spento di default e lo schermo intero esclusivo.
 
-## Il primo scenario
+## Scenari e playlist
 
-Scatto: 30 secondi, una sfera alla volta in un punto casuale della stanza. Colpita, ne compare un'altra; ogni clic a
-vuoto è un errore. Alla fine il riepilogo con colpi, errori, precisione, tempo medio per bersaglio e il confronto
-con il tuo record.
+25 scenari da 30 secondi, coi nomi e le categorie di KovaaK's: Static Clicking, Target Switching, Dynamic Clicking,
+Smooth Tracking e Reactive Tracking. Negli scenari a clic ogni clic sulla sfera è un colpo e ogni clic a vuoto un
+errore; nel tracking e nel target switching si tiene premuto e si spara a raffica. Alla fine il riepilogo con colpi,
+errori, precisione, tempo medio per bersaglio e il confronto con il tuo record. Prima di giocare si sceglie la
+dimensione e la velocità dei bersagli; le playlist mettono più scenari in fila (quelle di aimpro o le tue). I suoni
+si scelgono in Impostazioni da un catalogo di timbri morbidi. Altri scenari si aggiungono come file TOML in
+`%APPDATA%\aimpro\scenari\`.
 
 ## Statistiche
 

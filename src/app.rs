@@ -242,7 +242,7 @@ impl App {
             parametri_giro: Parametri::STANDARD,
             entrata: None,
             home: Home::default(),
-            home_pagina_prima: Pagina::Gioca,
+            home_pagina_prima: Pagina::Home,
             registro: Registro::new(OCCHIO),
             // Il banco non usa lo storico: niente lettura che si mescoli alle sue misure. La home ne ha uno vuoto.
             storico: banco.is_some().then(Storico::vuoto),
@@ -529,6 +529,10 @@ impl App {
         let r = self.giro.riepilogo();
         self.sensibilita_usata = testo_variazione(&self.casuale, self.config.gioco, self.config.sensibilita);
         self.salva_giro(&r);
+        if !self.col_banco {
+            let id = self.scenario().id.clone();
+            self.home.giro_finito(&id);
+        }
         self.stato = Stato::Riepilogo(r);
         self.entrata = Some(Instant::now());
         self.cursore_di_gioco(false);
@@ -899,6 +903,16 @@ impl App {
                         avviso: avviso_storico.as_deref(),
                         sensibilita_usata: sensibilita_usata.as_deref(),
                         attesa,
+                        playlist: home.in_corso.as_ref().map(|g| {
+                            (
+                                g.playlist.nome.as_str(),
+                                g.fatti.iter().sum::<u32>(),
+                                g.playlist.giri(),
+                                g.attuale().map(|id| {
+                                    scenari.iter().find(|s| s.id == id).map_or(id, |s| s.nome.as_str())
+                                }),
+                            )
+                        }),
                     },
                 ),
                 Stato::Giro => Azione::Nessuna,
@@ -978,6 +992,12 @@ impl App {
                 // Rigioca dal riepilogo risponde solo dopo l'attesa (il pulsante è spento, qui si ricontrolla).
                 if pulsanti_pronti(self.stato, self.entrata, Instant::now()) {
                     self.inizia_giro();
+                }
+            }
+            Azione::Prossimo => {
+                if let Some(id) = self.home.prossimo().map(str::to_string) {
+                    self.config.scenario = id;
+                    self.esegui(Azione::Inizia);
                 }
             }
             Azione::Riprendi => self.riprendi(),

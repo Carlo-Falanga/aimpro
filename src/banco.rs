@@ -35,17 +35,17 @@ use crate::tempo;
 /// Il lato, in pixel, del quadrato al centro della finestra in cui si muove il cursore nella fase del menu col mouse.
 const LATO_MENU: i32 = 200;
 
-/// Le pagine della home che il banco misura da sole (la pagina Gioca è il "menu").
+/// Le pagine della home che il banco misura da sole (la home con gli scenari è il "menu").
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PaginaBanco {
-    Libreria,
+    Playlist,
     Statistiche,
 }
 
 impl PaginaBanco {
     fn pagina(self) -> Pagina {
         match self {
-            PaginaBanco::Libreria => Pagina::Libreria,
+            PaginaBanco::Playlist => Pagina::Home,
             PaginaBanco::Statistiche => Pagina::Statistiche,
         }
     }
@@ -70,7 +70,7 @@ enum Tipo {
     Riepilogo,
     Pausa,
     Icona,
-    /// Una pagina della home (libreria o statistiche), ferma o col mouse che si muove sopra (come il menu: 60 frame
+    /// Una pagina della home (playlist o statistiche), ferma o col mouse che si muove sopra (come il menu: 60 frame
     /// al secondo al massimo).
     Pagina {
         quale: PaginaBanco,
@@ -334,7 +334,10 @@ impl Banco {
                     clic_ms: 250,
                 },
                 secondi: g,
-                soglia: soglia_giro(Some(13.0), 0.30),
+                // Col vsync il core lavora a frequenza bassa (10% di CPU) e lo scenario ha 6 sfere invece di una
+                // (scatto, fino al 06/12/2026): il lavoro del frame misurato è 0,32-0,39 ms contro 0,23 a vsync
+                // spento sullo stesso scenario.
+                soglia: soglia_giro(Some(13.0), 0.40),
             },
             Fase {
                 nome: "giro, vsync spento, limite = Hz schermo",
@@ -471,14 +474,14 @@ impl Banco {
             },
             Fase { nome: "riepilogo fermo", tipo: Tipo::Riepilogo, secondi: 5.0, soglia: soglia(1.0) },
             Fase {
-                nome: "libreria ferma",
-                tipo: Tipo::Pagina { quale: PaginaBanco::Libreria, mouse: false },
+                nome: "home con le playlist, ferma",
+                tipo: Tipo::Pagina { quale: PaginaBanco::Playlist, mouse: false },
                 secondi: 5.0,
                 soglia: soglia(1.0),
             },
             Fase {
-                nome: "libreria, mouse in movimento",
-                tipo: Tipo::Pagina { quale: PaginaBanco::Libreria, mouse: true },
+                nome: "home con le playlist, mouse in movimento",
+                tipo: Tipo::Pagina { quale: PaginaBanco::Playlist, mouse: true },
                 secondi: 5.0,
                 soglia: soglia(8.0),
             },
@@ -642,8 +645,9 @@ impl Banco {
                     w.set_minimized(false);
                 }
                 app.torna_al_menu();
-                // Il menu è la pagina iniziale della home.
-                app.home.pagina = Pagina::Gioca;
+                // Il menu è la pagina iniziale della home, con gli scenari.
+                app.home.pagina = Pagina::Home;
+                app.home.scheda = crate::home::Scheda::ScenariAimpro;
                 if matches!(f.tipo, Tipo::MenuMouse) {
                     // Movimenti mandati alla finestra come messaggi (sono quelli a chiedere i ridisegni del
                     // menu), senza clic e senza muovere il cursore di Windows.
@@ -684,9 +688,11 @@ impl Banco {
                         app.prepara_statistiche_banco();
                         app.esegui(Azione::Statistiche);
                     }
-                    PaginaBanco::Libreria => {
+                    PaginaBanco::Playlist => {
+                        // La home con l'elenco delle playlist e una playlist aperta a destra.
                         app.torna_al_menu();
-                        app.home.pagina = Pagina::Libreria;
+                        app.home.pagina = Pagina::Home;
+                        app.home.scheda = crate::home::Scheda::PlaylistAimpro;
                     }
                 }
                 if mouse {

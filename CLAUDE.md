@@ -42,18 +42,22 @@ Release compilata con `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`.
   giro va in pausa e non si disegna. Il pannello F3 si ricalcola dopo `present`, sugli ultimi 4096 campioni.
 - `grafica.rs` e `scena.wgsl`: stanza a griglia, sfere disegnate per pixel (raggio contro sfera, fino a 8 istanze in
   una draw), mirino, tempo, conto alla rovescia e punteggio dal vivo come rettangoli istanziati, riscritti solo
-  quando cambiano. I dati del frame (visuale, tempo di gioco, sfera guardata, opacità del lampo, schermo: 128 byte)
+  quando cambiano. I dati del frame (visuale, tempo di gioco, sfera guardata, raffica in corso, schermo: 128 byte)
   vanno nella lista dei comandi come costanti immediate (root constants di DX12), senza `write_buffer`. Il moto
   delle sfere lo calcola anche lo shader: ogni sfera ha un tratto (angoli e velocità di partenza, istante) e un
   istante di comparsa; il buffer delle sfere si riscrive solo quando un tratto cambia (un colpo, un cambio di
   direzione), non a ogni frame. Il colore di una sfera viene dal suo stato (normale, guardata, colpita) con
-  `colore_bersaglio` nello shader; i colori e il tema della stanza stanno nello stesso buffer. Un colpo lascia per
-  120 ms un lampo nel colore "colpito" dove era la sfera: un'istanza in più, ferma, dopo le sfere in campo.
+  `colore_bersaglio` nello shader; i colori e il tema della stanza stanno nello stesso buffer. Una sfera abbattuta
+  sparisce subito, senza dissolvenza (Carlo, 06/12/2026).
 - `mirino.rs`: il mirino a parametri (croce, punto, cerchio; lunghezza, spessore, spazio, bordo, colore). `pezzi` dà
   la geometria in pixel una volta sola e la usano sia il giro (rettangoli e anelli istanziati) sia l'anteprima delle
   impostazioni: l'anteprima è uguale al giro pixel per pixel.
 - `aspetto.rs`: i colori dei bersagli e i tre temi della stanza (Grafite, quella di prima; Notte; Sabbia).
-- `suoni.rs`: colpo, errore e comparsa, sintetizzati all'avvio (nessun file, nessun suono di altri), suonati da un
+- `suoni.rs`: i suoni del giro (sparo, raffica, colpo a segno, errore, comparsa). Ognuno suona un timbro scelto in
+  Impostazioni da un catalogo di 36 timbri morbidi (blip, pop, legni, campanelle, gocce, tonfi; nessuno da arma,
+  Carlo 06/12/2026), sintetizzati all'avvio (nessun file, nessun suono di altri) alla stessa intensità e col picco a
+  0,6. Predefiniti: Blip per lo sparo, Tap per la raffica, Pop per il colpo, Thump per l'errore, niente per la
+  comparsa. Li suona un
   thread con WASAPI in modalità condivisa (48 kHz stereo float, convertito da Windows). Il frame incrementa un
   contatore atomico e, solo se il thread dorme, lo sveglia con `SetEvent`: niente attese né allocazioni. WASAPI si
   apre alla richiesta sull'uscita predefinita del momento, tiene in coda un periodo del motore audio (di solito
@@ -74,10 +78,12 @@ Release compilata con `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`.
   Gli scenari durano 30 secondi (lo standard scelto da Carlo il 22/11/2026). Record e statistiche sono per id di
   scenario: uno scenario con un'altra durata ha un altro id. Ogni clic si valuta con la visuale e con le posizioni
   delle sfere del suo istante; il tracking somma il tempo con il mirino su una sfera e il tasto sinistro giù, fra un
-  evento del tasto e l'altro e a ogni frame.
-- `home.rs`: la home (barra Gioca, Libreria, Playlist, Statistiche, Impostazioni), la libreria con ricerca e filtri,
-  la pagina dello scenario e la pagina del primo avvio. Ogni pagina è una funzione: Statistiche chiama
-  `schermata_statistiche::mostra`, Impostazioni quella di `interfaccia.rs`, Playlist la sua in `home.rs`.
+  evento del tasto e l'altro e a ogni frame. Nel tracking e negli scenari coi bersagli con vita il tasto tenuto
+  giù spara a raffica, 15 colpi al secondo (`RAFFICA_MS`), anche cliccando: un bersaglio con vita N cade al colpo
+  N, e un colpo fuori è un errore (non nel tracking, dove i colpi servono solo al suono).
+- `home.rs`: la home copiata da quella di KovaaK's (sezione "La home" qui sotto), con Statistiche e Impostazioni
+  come pagine sotto la stessa barra, e la pagina del primo avvio. Tutto disegnato a mano su una tela di 1920x1080
+  punti scalata sullo schermo. `playlist.rs`: le playlist e quella in corso.
 - `registro.rs`: per ogni bersaglio colpito il tempo dal colpo prima (con una sfera sola, o con l'attesa di
   comparsa, dalla comparsa; pause tolte), la distanza angolare dal
   precedente (per il primo, dalla visuale di partenza) e gli overshoot (il mirino entra nella sfera e ne esce senza
@@ -85,7 +91,7 @@ Release compilata con `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`.
   che entra ed esce dentro lo stesso frame non si vede, e col limite a 240 fps un frame dura 4,17 ms). Legge il giro
   solo dalla sua parte pubblica; la memoria (1024 bersagli) si prepara all'avvio, nel frame non alloca.
 - `storico.rs`: lo storico dei giri (formato qui sotto), il record per scenario (solo i giri coi parametri
-  standard), gli ultimi giocati e i record recenti della home.
+  standard) e l'ultimo giro giocato.
 - `statistiche.rs`, `schermata_statistiche.rs`: i conti delle statistiche (andamento con media mobile, giorni,
   settimana contro settimana, punti deboli per direzione e distanza, giri migliori, dettaglio di un giro) e la
   pagina Statistiche della home, con i grafici disegnati dal painter di egui. Si calcolano solo in quella pagina,
@@ -140,11 +146,15 @@ l'ultima).
 
 ## Gli scenari
 
-La libreria di aimpro ha 26 scenari originali in 5 categorie, tutti da 30 secondi: clic su bersagli fermi (scatto,
-pianura, ventaglio, altura, orizzonte), clic su bersagli in movimento (deriva, corrente, rapide, scarto, vortice),
-tracking (nastro, filo, binario, guizzo, lucciola, raffica), cambio di bersaglio (coppia, terna, costellazione,
-sciame, stormo), precisione e reazione (chicco, spillo, cruna, riflesso, sentinella). KovaaK's e Aim Lab sono solo
-l'ispirazione del genere: nomi, parametri e descrizioni sono nostri.
+La libreria di aimpro ha 25 scenari, tutti da 30 secondi, coi nomi e le categorie di KovaaK's (scelta di Carlo,
+06/12/2026; le meccaniche sono di aimpro), scelti ben diversi fra loro: Static Clicking (1wall6targets TE,
+1wall 6targets small, Tile Frenzy, Wide Wall 3 Targets, 1wall2targets_smallflicks 60s, Reflex Flick - Easy),
+Target Switching coi bersagli con vita (voxTargetSwitch, patTargetSwitch, domiSwitch, tamTargetSwitch Smooth Easy,
+Switching Spheres), Dynamic Clicking (1wall5targets_pasu, Bounce 180, Floating Heads Timing 400%, Tamspeed 2bpes,
+Clicking Dodgy), Smooth Tracking (SmoothBot, Thin Gauntlet, Smoothsphere, Close Long Strafes) e Reactive Tracking
+(Close Fast Strafes Invincible, Midrange Long Strafes, Whisphere, Air, Ground Plaza). Gli scenari a parete come
+1wall6targets sono più alti che larghi, come su KovaaK's. Gli scenari di prima stanno in `scenari/prove/` e li
+usano solo i test.
 
 Uno scenario è un file TOML. Per aggiungerne uno basta metterlo in `%APPDATA%\aimpro\scenari\` (al più 200 file
 `.toml`, letti all'avvio in ordine di nome): compare nella libreria, nella sua categoria. Un file rovinato o con un
@@ -155,7 +165,9 @@ degli altri); non blocca niente.
 formato = 1                       # versione del formato; un numero più alto si salta
 id = "mio"                        # lettere, cifre, - e _ (al più 40): record e statistiche sono per id
 nome = "Il mio scenario"          # al più 40 caratteri
-categoria = "cambio"              # fermi, movimento, tracking, cambio, precisione; se manca, dalle regole
+categoria = "target-switching"    # static-clicking, target-switching, dynamic-clicking, smooth-tracking,
+                                  # reactive-tracking (valgono anche fermi, movimento, tracking, cambio,
+                                  # precisione); se manca, dalle regole
 difficolta = "media"              # facile, media (se manca), difficile, estrema
 descrizione = "Due sfere ferme."  # al più 200 caratteri
 durata_s = 30.0                   # 5-300, 30 se manca (lo standard)
@@ -168,6 +180,7 @@ distanza = 12.0                   # metri dall'occhio, 3-16 (12 se manca)
 distanza_minima_gradi = 10.0      # fra le sfere e dalla sfera di prima, 0-40
 ritardo_min_ms = 0                # attesa a caso prima che una sfera nuova compaia (reazione), 0-10000
 ritardo_max_ms = 0
+vita = 1                          # colpi della raffica per abbattere una sfera, 1-60 (solo negli scenari a colpi)
 
 [zona]                            # dove nascono le sfere, in gradi dal centro
 imbardata_gradi = 40.0            # 0-80, a destra e a sinistra
@@ -189,8 +202,8 @@ centro più vicino al mirino. Nei giri "tracking" il punteggio è la percentuale
 il tasto sinistro premuto (scelta di Carlo, 25/11/2026). Con un'attesa di comparsa il tempo medio del riepilogo è
 quello dalla comparsa al colpo.
 
-Nella pagina dello scenario si cambiano dimensione e velocità dei bersagli (50-200%, uguali per tutti gli
-scenari): con parametri diversi dal 100% il giro si salva ma non fa record, e riepilogo e pagina dello scenario lo
+In fondo allo Sandbox Browser si cambiano dimensione e velocità dei bersagli prima di giocare (50-200%, uguali per
+tutti gli scenari): con parametri diversi dal 100% il giro si salva ma non fa record, e riepilogo e home lo
 dicono (scelta di Carlo, 25/11/2026). Negli scenari con le sfere ferme la velocità non conta: il giro resta standard.
 
 Il giro parte con un conto alla rovescia di 3 secondi (le sfere non ci sono ancora), che si salta con un clic o con
@@ -203,11 +216,27 @@ finora); si spengono in Impostazioni.
 
 ## La home
 
-All'avvio la home: a sinistra la barra Gioca, Libreria, Playlist, Statistiche, Impostazioni. Gioca mostra lo scenario
-scelto, gli ultimi giocati, i preferiti e i record recenti (dallo storico, appena il thread che lo legge ha finito).
-La libreria divide gli scenari per categoria, con ricerca per nome e descrizione (senza badare a maiuscole e
-accenti) e filtri per categoria, difficoltà e preferiti. La pagina dello scenario ha descrizione, record, ultimi
-punteggi, preferito, parametri, Statistiche e Gioca. I preferiti stanno in `config.toml` (`preferiti`, una lista di
+All'avvio la home, copiata da quella di KovaaK's alle stesse misure (Carlo, 06/12/2026: "un 1 a 1", adattata ad
+aimpro), con le scritte in inglese e i colori in bianco e nero su grigi neutri più il lime (#C8F031) solo per ciò
+che deve spiccare: PLAY, la scheda aperta, lo scenario scelto, il proprio giro in classifica, la voce di turno, i
+preferiti. Il font è Roboto (Apache 2.0, in `font/`).
+
+- La barra in alto: logo (torna alla home), il gioco della sensibilità, STOP PLAYLIST, l'ultimo scenario giocato,
+  PLAY (lo scenario scelto o quello di turno della playlist), impostazioni, STATS, la sensibilità in uso, esci.
+- Lo Sandbox Browser a sinistra: le schede AIMPRO SCENARIOS, MY SCENARIOS (quelli di `%APPDATA%\aimpro\scenari\`,
+  con gli avvisi dei file saltati), AIMPRO PLAYLISTS, MY PLAYLISTS; ricerca per nome, categoria e descrizione
+  (senza badare a maiuscole e accenti), ordine (categoria, titolo, preferiti); ogni riga ha stella, play, nome,
+  categoria, record e "+" per aggiungerla a una playlist. Un clic sceglie lo scenario, due lo giocano. In fondo
+  dimensione e velocità dei bersagli; nelle playlist il nome di una nuova.
+- Leaderboards a destra in alto: i propri giri sullo scenario scelto, dal migliore, con giri, mediana e percentile
+  dell'ultimo giro; "Standard runs only" tiene solo quelli che fanno record.
+- Playlist a destra in basso: quella in corso o quella aperta (all'inizio il Warmup), coi giri fatti, le voci con
+  DONE o il conto, indietro, ferma o parti, avanti, ordine casuale, ricomincia e modifica (toglie voci dalle
+  proprie). Le playlist di aimpro sono Warmup e una per categoria; le proprie stanno in `config.toml` (al più 50,
+  60 voci ciascuna) e si copiano da quelle di aimpro. Un giro conta solo sullo scenario di turno; le voci di
+  scenari che non ci sono più si saltano. Nel riepilogo c'è "Prossimo: …" per lo scenario dopo. Il cestino di una propria playlist chiede un secondo clic.
+
+I preferiti stanno in `config.toml` (`preferiti`, una lista di
 id). Al primo avvio, senza `config.toml`, una pagina sola chiede gioco, sensibilità e DPI; poi
 `primo_avvio_fatto = true`, e un `config.toml` di prima senza il campo la salta.
 
@@ -277,7 +306,7 @@ file vecchi non reggono alza `formato`.
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                      # 221 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
+cargo test                      # 238 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
 cargo run --release             # il gioco, a schermo intero (Esc pausa, F3 pannello della latenza)
 cargo run --release -- --finestra            # in una finestra normale
 cargo run --release -- --bench --secondi 15  # il banco: misura da solo ed esce, scrive misure\bench-<ora>.md
@@ -295,8 +324,8 @@ vecchio nel giro a vsync spento 0,33 / 0,65 ms prima e 0,33 / 0,60 dopo (mediana
 0,31 / 0,50; 0 allocazioni di aimpro nel frame in tutte le fasi. Accanto al file dei risultati
 scrive `*.fasi.csv` con gli istanti QPC di ogni fase, per tagliare il CSV di PresentMon sulle stesse fasi.
 
-Le pagine della home hanno le loro fasi, ferme e col mouse sopra: il menu (la pagina Gioca), la libreria e le
-statistiche. Nelle statistiche il banco apre scatto e carica in memoria 300 giri sintetici negli ultimi 30 giorni (lo
+Le pagine della home hanno le loro fasi, ferme e col mouse sopra: il menu (la home con gli scenari), la home con le
+playlist e le statistiche. Nelle statistiche il banco apre 1wall6targets TE e carica in memoria 300 giri sintetici negli ultimi 30 giorni (lo
 storico del banco è vuoto e non si scrive), così la pagina che si misura ha grafici, elenco e punti deboli.
 
 La prima fase è "avvio": dalla creazione del processo al primo frame del menu presentato, con le tappe in mezzo
@@ -318,7 +347,7 @@ Il banco controlla in ogni fase memoria, CPU e lavoro del frame contro una sogli
 fase oltre soglia esce NON VALIDA, con la misura e la soglia nelle note, e il file del banco ha la tabella "Consumi
 contro le soglie". **Ogni PR che cambia il programma lancia il banco e lo porta con tutte le fasi valide.** Se una
 funzione nuova deve consumare di più, la soglia si alza nella stessa PR, con il perché qui sotto; una pagina o uno
-stato nuovo (home, libreria) entra nel banco con le sue fasi (ferma e col mouse sopra) e le sue soglie.
+stato nuovo (una pagina, una scheda) entra nel banco con le sue fasi (ferma e col mouse sopra) e le sue soglie.
 
 Misurate su questo PC (240 Hz, schermo intero senza bordi) in cinque banchi del 25/11 (task dei consumi,
 `D:\dev\verifiche\aimpro-20261122-consumi\ricerca\banco\`); le soglie stanno circa il 40% sopra il valore più alto
@@ -329,15 +358,15 @@ ritorno di `present`.
 |---|---|---|
 | ogni fase: memoria (set di lavoro privato a fine fase) | 57,6-63,3 MB; il 05/12 53,6-65,1 MB, il massimo con le statistiche piene | 70 MB |
 | avvio, dalla creazione del processo al primo frame del menu | fase del banco 580 ms; `--avvio` 477-486 ms a cache calda, 706 al primo avvio (05/12) | 1000 ms, circa il 40% sopra il primo avvio |
-| menu fermo, riepilogo, libreria ferma, statistiche ferme, pausa, ridotta a icona: CPU | 0,1-0,7% | 1% |
+| menu fermo, riepilogo, home con le playlist ferma, statistiche ferme, pausa, ridotta a icona: CPU | 0,1-0,7% | 1% |
 | menu col mouse sopra: CPU | 3,7-4,6% | 8% |
-| libreria col mouse sopra: CPU | 4,9% (05/12) | 8% |
+| home con le playlist col mouse sopra: CPU | 4,9% (05/12) | 8% |
 | statistiche col mouse sopra: CPU | 3,5-4,2% | 8% |
 | giro col vsync: CPU | 7,8-8,1% | 13% |
 | giro col limite pari agli Hz dello schermo: CPU | 12,5-13,0% | 18% |
 | giro col limite al doppio degli Hz: CPU | 23,2-23,9% | 30% |
 | giro senza limite: CPU | 67-70% | nessuna: un core pieno è la scelta della latenza più bassa |
-| ogni fase di giro (anche suoni, clic fitti e gli altri cinque scenari): lavoro del frame | 0,181-0,212 ms | 0,30 ms (0,35 col pannello F3) |
+| ogni fase di giro (anche suoni, clic fitti e gli altri cinque scenari): lavoro del frame | 0,181-0,212 ms | 0,30 ms (0,35 col pannello F3, 0,40 col vsync acceso: core lento e, dal 06/12, 6 sfere) |
 
 Le soglie di CPU delle fasi col limite valgono solo a 240 Hz (±5), dove sono state misurate: su uno schermo con
 un'altra frequenza il banco scrive la CPU di quelle fasi senza confronto e non le rende NON VALIDE per la CPU.
@@ -454,6 +483,16 @@ quindi l'ultimo tratto, 0,5 ms prima della scadenza, si fa girando a vuoto. Un t
 al ritardo visto) qui non scende, perché i ritardi alti sono frequenti; accorciarlo a forza farebbe arrivare più
 frame in ritardo (frame pacing peggiore) e resta fuori, perché la latenza e il ritmo dei frame vengono prima. Il
 tratto a vuoto costa circa il 7% di un core a 240 fps.
+
+### Home KovaaK's e scenari nuovi, prima e dopo (06/12/2026)
+
+`aimpro --bench --secondi 15`, "prima" è `main` c23f1e5, "dopo" il branch (`verifiche\aimpro-20261206-home-scenari\banco\`,
+il "dopo" valido è `dopo-2`, rifatto a PC fermo: il primo girava insieme a due revisori). Il giro di base è ora
+1wall6targets TE (6 sfere) invece di scatto (una). Count→present vecchio nel giro a vsync spento 0,57 / 1,50 ms prima
+e 0,55 / 1,40 dopo (mediana / 99°), lavoro del frame 0,239 e 0,232 ms; gli scenari nuovi a vsync spento 0,53-0,54 /
+1,38-1,42. Col vsync acceso il lavoro del frame è 0,283 ms prima (una sfera) e 0,322 dopo (sei sfere): da qui la
+soglia di 0,40. Home con le playlist e il mouse sopra 5,6% di CPU (la libreria di prima 7,4%), ferma 0,1%; 0
+allocazioni di aimpro nel frame in tutte le fasi.
 
 ### Scenari prima e dopo (25/11/2026, task degli scenari e della home)
 

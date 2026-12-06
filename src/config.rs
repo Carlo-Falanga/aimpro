@@ -58,6 +58,8 @@ pub struct Config {
     pub velocita: f64,
     /// Gli id degli scenari preferiti, nell'ordine in cui sono stati aggiunti.
     pub preferiti: Vec<String>,
+    /// Le playlist di chi gioca (quelle di aimpro nascono dalla libreria).
+    pub playlist: Vec<crate::playlist::Playlist>,
     /// Punteggio e precisione dal vivo nel giro, in alto a sinistra.
     pub punteggio_dal_vivo: bool,
     /// La pagina del primo avvio (gioco, sensibilità, DPI) è già stata vista. Un file di prima senza il campo l'ha
@@ -109,6 +111,7 @@ impl Config {
             dimensione: 1.0,
             velocita: 1.0,
             preferiti: Vec::new(),
+            playlist: Vec::new(),
             punteggio_dal_vivo: true,
             primo_avvio_fatto: false,
         }
@@ -160,6 +163,7 @@ impl Config {
         if self.scenario.trim().is_empty() {
             self.scenario = crate::storico::PREDEFINITO.to_string();
         }
+        self.playlist = crate::playlist::normalizzate(std::mem::take(&mut self.playlist), &[]);
         let mut visti = Vec::new();
         self.preferiti.retain(|p| {
             !p.is_empty() && !visti.contains(p) && {
@@ -342,6 +346,10 @@ mod test {
             dimensione: 1.25,
             velocita: 0.75,
             preferiti: vec!["smoothbot".to_string(), "tile-frenzy".to_string()],
+            playlist: vec![crate::playlist::Playlist {
+                nome: "Mia".into(),
+                voci: vec![crate::playlist::Voce { scenario: "tile-frenzy".into(), volte: 3 }],
+            }],
             punteggio_dal_vivo: false,
             primo_avvio_fatto: true,
         };

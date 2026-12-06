@@ -707,7 +707,6 @@ pub fn mostra(
     ui.set_max_width(ui.available_width().min(LARGHEZZA));
     let mut aperto = None;
     let mut chiudi = false;
-    ui.label(RichText::new("Statistiche").size(26.0).strong());
     if let Some(d) = &v.dettaglio {
         ui.label(piccolo(&c.nome));
         egui::ScrollArea::vertical()

@@ -24,6 +24,7 @@ mod interfaccia;
 mod latenza;
 mod mirino;
 mod misure;
+mod playlist;
 mod registro;
 mod rete;
 mod scenari;

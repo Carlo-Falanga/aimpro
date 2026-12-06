@@ -226,20 +226,6 @@ pub enum Difficolta {
     Estrema,
 }
 
-impl Difficolta {
-    pub const TUTTE: [Difficolta; 4] =
-        [Difficolta::Facile, Difficolta::Media, Difficolta::Difficile, Difficolta::Estrema];
-
-    pub fn nome(self) -> &'static str {
-        match self {
-            Difficolta::Facile => "facile",
-            Difficolta::Media => "media",
-            Difficolta::Difficile => "difficile",
-            Difficolta::Estrema => "estrema",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scenario {
     pub id: String,
