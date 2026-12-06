@@ -1096,7 +1096,14 @@ impl ApplicationHandler for App {
             Some(Fullscreen::Exclusive(_)) => Some(Fullscreen::Borderless(monitor.clone())),
             altro => altro,
         };
-        let attributi = Window::default_attributes().with_title("aimpro").with_fullscreen(iniziale);
+        let mut attributi = Window::default_attributes().with_title("aimpro").with_fullscreen(iniziale);
+        // L'icona messa nell'.exe da build.rs (risorsa 1), per la finestra e per la barra delle applicazioni.
+        {
+            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+            if let Ok(icona) = winit::window::Icon::from_resource(1, None) {
+                attributi = attributi.with_window_icon(Some(icona.clone())).with_taskbar_icon(Some(icona));
+            }
+        }
         let finestra = match el.create_window(attributi) {
             Ok(f) => Arc::new(f),
             Err(e) => {
