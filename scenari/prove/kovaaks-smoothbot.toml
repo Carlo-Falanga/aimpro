@@ -1,0 +1,53 @@
+# Prova del formato kovaaks: SmoothBot convertito a mano dal suo .sce (unità x 0,005 m).
+formato = 2
+motore = "kovaaks"
+id = "prova-smoothbot"
+nome = "SmoothBot (prova)"
+fonte = "KovaaK's: SmoothBot"
+categoria = "smooth-tracking"
+durata_s = 60.0
+
+[stanza]
+larghezza = 30.0
+altezza = 12.0
+profondita = 25.0
+dietro = 5.0
+occhio = 1.1
+
+[arma]
+danno = 9.0
+intervallo_s = 0.046
+automatica = true
+
+[punti]
+per_danno = 1.0
+
+[giro]
+invincibili = true
+
+[comparsa]
+punti = [[0.0, 0.0, -12.0]]
+
+[[profilo]]
+forma = "cilindro"
+altezza = 1.6
+raggio = 0.29
+vita = 300.0
+velocita = 6.5
+accelerazione = 45.0
+controllo_in_aria = 0.25
+gravita = 14.7
+salto = 4.0
+lato = true
+avanti = true
+lato_min_s = 1.0
+lato_max_s = 1.5
+mult_sinistra = 1.2
+mult_destra = 1.2
+avanti_min_s = 0.4
+avanti_max_s = 1.5
+salto_prob = 0.33
+salto_min_s = 0.05
+salto_max_s = 0.5
+distanza_min = 4.0
+distanza_max = 17.5

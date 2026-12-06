@@ -23,6 +23,7 @@ mod home;
 mod impostazioni;
 mod ingresso;
 mod interfaccia;
+mod kovaaks;
 mod latenza;
 mod mirino;
 mod misure;

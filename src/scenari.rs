@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 /// Versione del formato dei file degli scenari.
 pub const FORMATO: u32 = 1;
+/// Il formato degli scenari a bersagli in metri (`motore = "kovaaks"`).
+pub const FORMATO_KOVAAKS: u32 = 2;
 /// Sfere in campo insieme, al massimo (il buffer della scheda video è grande così).
 pub const MAX_SFERE: usize = 8;
 /// I limiti dei parametri regolabili nel menu (dimensione e velocità dei bersagli, 1 = come dice lo scenario).
@@ -128,6 +130,8 @@ pub struct Regole {
     /// Le sfere nascono sulla parete di fronte, appoggiate (come nei "1wall" di KovaaK's): ognuna alla sua distanza.
     /// Altrimenti tutte a `distanza` dall'occhio.
     pub sulla_parete: bool,
+    /// Gli scenari a bersagli in metri (`motore = "kovaaks"`): se c'è, i campi delle sfere qui sopra non contano.
+    pub kovaaks: Option<crate::kovaaks::Kovaaks>,
 }
 
 impl Regole {
@@ -313,6 +317,137 @@ struct FileStanza {
     occhio: f64,
 }
 
+impl FileStanza {
+    /// La stanza, con lati fino a `largo` e altezza fino a `alto` metri.
+    fn valida(&self, largo: f64, alto: f64) -> Result<Stanza, String> {
+        let s = self;
+        fra("stanza.larghezza", s.larghezza, 4.0, largo)?;
+        fra("stanza.altezza", s.altezza, 3.0, alto)?;
+        fra("stanza.profondita", s.profondita, 3.0, largo)?;
+        fra("stanza.dietro", s.dietro, 0.3, largo)?;
+        fra("stanza.occhio", s.occhio, 0.5, s.altezza - 0.5)?;
+        Ok(Stanza {
+            larghezza: s.larghezza,
+            altezza: s.altezza,
+            profondita: s.profondita,
+            dietro: s.dietro,
+            occhio: s.occhio,
+        })
+    }
+}
+
+/// Il primo sguardo a un file: quale motore usa.
+#[derive(Deserialize)]
+struct Testa {
+    #[serde(default)]
+    motore: String,
+}
+
+/// Un file a bersagli in metri (`motore = "kovaaks"`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileKovaaks {
+    formato: u32,
+    #[allow(dead_code)]
+    motore: String,
+    id: String,
+    nome: String,
+    #[serde(default)]
+    descrizione: String,
+    /// Da dove viene (il nome e l'autore dello scenario di KovaaK's).
+    #[serde(default)]
+    fonte: String,
+    categoria: Categoria,
+    #[serde(default)]
+    difficolta: Difficolta,
+    #[serde(default = "sessanta")]
+    durata_s: f64,
+    stanza: FileStanza,
+    arma: crate::kovaaks::FileArma,
+    punti: crate::kovaaks::FilePunti,
+    #[serde(default)]
+    giro: crate::kovaaks::FileGiro,
+    comparsa: crate::kovaaks::FileComparsa,
+    profilo: Vec<crate::kovaaks::FileProfilo>,
+}
+
+fn sessanta() -> f64 {
+    60.0
+}
+
+/// Il messaggio di un errore di TOML, con la riga.
+fn errore_toml(testo: &str, e: toml::de::Error) -> String {
+    let m = e.message().trim().to_string();
+    match e.span() {
+        Some(s) => format!(
+            "riga {}: {m}",
+            testo.as_bytes()[..s.start.min(testo.len())].iter().filter(|b| **b == b'\n').count() + 1
+        ),
+        None => m,
+    }
+}
+
+fn leggi_kovaaks(testo: &str) -> Result<Scenario, String> {
+    let f: FileKovaaks = toml::from_str(testo).map_err(|e| errore_toml(testo, e))?;
+    if f.formato != FORMATO_KOVAAKS {
+        return Err(format!("formato {} (gli scenari kovaaks sono al formato {FORMATO_KOVAAKS})", f.formato));
+    }
+    let id = f.id.trim();
+    if id.is_empty()
+        || id.len() > 100
+        || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("id vuoto o con caratteri diversi da lettere, cifre, - e _ (al più 100)".into());
+    }
+    let nome = f.nome.trim();
+    if nome.is_empty() || nome.chars().count() > 100 {
+        return Err("nome vuoto o più lungo di 100 caratteri".into());
+    }
+    if f.descrizione.chars().count() > 400 || f.fonte.chars().count() > 200 {
+        return Err("descrizione più lunga di 400 caratteri o fonte più lunga di 200".into());
+    }
+    fra("durata_s", f.durata_s, 5.0, 300.0)?;
+    let stanza = f.stanza.valida(200.0, 100.0)?;
+    let k = crate::kovaaks::File {
+        arma: f.arma,
+        punti: f.punti,
+        giro: f.giro,
+        comparsa: f.comparsa,
+        profili: f.profilo,
+    }
+    .valida()?;
+    let regole = Regole {
+        durata_ms: f.durata_s * 1000.0,
+        punteggio: if k.tracking() { Punteggio::Tracking } else { Punteggio::Colpi },
+        sfere: 1,
+        raggio: 0.3,
+        distanza: 10.0,
+        distanza_minima: 0.0,
+        imbardata_max: 0.0,
+        beccheggio_min: 0.0,
+        beccheggio_max: 0.0,
+        movimento: TipoMovimento::Fermo,
+        velocita: 0.0,
+        cambio_min_ms: 1000.0,
+        cambio_max_ms: 1000.0,
+        ritardo_min_ms: 0.0,
+        ritardo_max_ms: 0.0,
+        vita: 1,
+        stanza,
+        sulla_parete: false,
+        kovaaks: Some(k),
+    };
+    Ok(Scenario {
+        id: id.to_string(),
+        nome: nome.to_string(),
+        descrizione: f.descrizione.trim().to_string(),
+        categoria: f.categoria,
+        difficolta: f.difficolta,
+        regole,
+        file: None,
+    })
+}
+
 fn un_metro() -> f64 {
     1.0
 }
@@ -391,16 +526,13 @@ fn fra(nome: &str, v: f64, min: f64, max: f64) -> Result<(), String> {
 
 /// Legge un file di scenario. L'errore dice cosa non va, in una riga.
 pub fn leggi(testo: &str) -> Result<Scenario, String> {
-    let f: File = toml::from_str(testo).map_err(|e| {
-        let m = e.message().trim().to_string();
-        match e.span() {
-            Some(s) => format!(
-                "riga {}: {m}",
-                testo.as_bytes()[..s.start.min(testo.len())].iter().filter(|b| **b == b'\n').count() + 1
-            ),
-            None => m,
-        }
-    })?;
+    let testa: Testa = toml::from_str(testo).map_err(|e| errore_toml(testo, e))?;
+    match testa.motore.as_str() {
+        "" | "sfere" => {}
+        "kovaaks" => return leggi_kovaaks(testo),
+        m => return Err(format!("motore = \"{m}\" sconosciuto (sfere o kovaaks)")),
+    }
+    let f: File = toml::from_str(testo).map_err(|e| errore_toml(testo, e))?;
     if f.formato == 0 || f.formato > FORMATO {
         return Err(format!("formato {} (questo aimpro legge fino al {FORMATO})", f.formato));
     }
@@ -426,20 +558,7 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
     fra("bersagli.distanza", f.bersagli.distanza, 3.0, 16.0)?;
     let stanza = match &f.stanza {
         None => Stanza::STANDARD,
-        Some(s) => {
-            fra("stanza.larghezza", s.larghezza, 4.0, 60.0)?;
-            fra("stanza.altezza", s.altezza, 3.0, 40.0)?;
-            fra("stanza.profondita", s.profondita, 3.0, 40.0)?;
-            fra("stanza.dietro", s.dietro, 0.3, 40.0)?;
-            fra("stanza.occhio", s.occhio, 0.5, s.altezza - 0.5)?;
-            Stanza {
-                larghezza: s.larghezza,
-                altezza: s.altezza,
-                profondita: s.profondita,
-                dietro: s.dietro,
-                occhio: s.occhio,
-            }
-        }
+        Some(s) => s.valida(60.0, 40.0)?,
     };
     // Sulla parete la distanza vera è quella della parete; altrimenti quella scritta, che deve stare nella stanza.
     let lontano = if f.bersagli.sulla_parete { stanza.profondita } else { f.bersagli.distanza };
@@ -522,6 +641,7 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
         vita: f.bersagli.vita,
         stanza,
         sulla_parete: f.bersagli.sulla_parete,
+        kovaaks: None,
     };
     Ok(Scenario {
         id: id.to_string(),
@@ -590,6 +710,35 @@ pub fn carica(cartella: &Path) -> (Vec<Scenario>, Vec<String>) {
 
 #[cfg(test)]
 mod test {
+
+    #[test]
+    fn uno_scenario_kovaaks_si_legge_e_si_controlla() {
+        let testo = include_str!("../scenari/prove/kovaaks-smoothbot.toml");
+        let s = leggi(testo).unwrap();
+        let k = s.regole.kovaaks.unwrap();
+        assert_eq!((k.n_profili, k.n_corpi), (1, 1));
+        assert!(k.tracking());
+        assert_eq!(s.regole.punteggio, Punteggio::Tracking);
+        assert_eq!(s.regole.durata_ms, 60_000.0);
+        assert_eq!(k.profili[0].sagoma.forma, crate::bersagli::Forma::Cilindro);
+        assert!(k.arma.automatica);
+        // Un valore fuori dai limiti, un campo sconosciuto e un motore sconosciuto si rifiutano.
+        assert!(
+            leggi(&testo.replace("velocita = 6.5", "velocita = 600.0")).unwrap_err().contains("velocita")
+        );
+        assert!(
+            leggi(&testo.replace(
+                "[giro]",
+                "[giro]
+volo = true"
+            ))
+            .is_err()
+        );
+        assert!(leggi(&testo.replace("motore = \"kovaaks\"", "motore = \"razzi\"")).is_err());
+        // Senza punti né rettangolo di comparsa non si gioca.
+        assert!(leggi(&testo.replace("punti = [[0.0, 0.0, -12.0]]", "")).unwrap_err().contains("comparsa"));
+    }
+
     use super::*;
 
     fn cartella_di_prova(nome: &str) -> PathBuf {
