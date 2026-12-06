@@ -375,9 +375,9 @@ impl App {
         if !self.col_banco {
             return;
         }
-        self.scegli_scenario(storico::SCATTO);
+        self.scegli_scenario(storico::PREDEFINITO);
         if self.statistiche.conta_per_scenario().is_empty() {
-            self.statistiche = Statistiche::del_banco(storico::SCATTO, storico::istante_ms());
+            self.statistiche = Statistiche::del_banco(storico::PREDEFINITO, storico::istante_ms());
         }
     }
 
@@ -412,7 +412,7 @@ impl App {
         self.applicati = (l.dx, l.dy);
     }
 
-    /// L'indice dello scenario scelto nel menu (lo scatto se l'id non c'è più).
+    /// L'indice dello scenario scelto nel menu (il primo della libreria se l'id non c'è più).
     fn indice_scenario(&self) -> usize {
         self.scenari.iter().position(|s| s.id == self.config.scenario).unwrap_or(0)
     }

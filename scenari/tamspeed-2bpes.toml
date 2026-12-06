@@ -1,0 +1,26 @@
+# Tamspeed 2bpes: il nome viene da KovaaK's, la meccanica è di aimpro.
+formato = 1
+id = "tamspeed-2bpes"
+nome = "Tamspeed 2bpes"
+categoria = "dynamic-clicking"
+difficolta = "difficile"
+descrizione = "Due sfere piccole e sfuggenti in uno spazio stretto: cambiano direzione di continuo."
+durata_s = 30.0
+punteggio = "colpi"
+
+[bersagli]
+numero = 2
+raggio = 0.28
+distanza = 12.0
+distanza_minima_gradi = 4.0
+
+[zona]
+imbardata_gradi = 12.0
+beccheggio_min_gradi = 2.0
+beccheggio_max_gradi = 12.0
+
+[movimento]
+tipo = "casuale"
+velocita_gradi_s = 22.0
+cambio_min_ms = 250.0
+cambio_max_ms = 600.0

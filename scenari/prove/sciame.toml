@@ -2,7 +2,7 @@
 formato = 1
 id = "sciame"
 nome = "Sciame"
-categoria = "cambio"
+categoria = "target-switching"
 difficolta = "difficile"
 descrizione = "Tre sfere che si muovono e cambiano direzione: passa dall'una all'altra; ogni sfera colpita rinasce altrove."
 durata_s = 30.0

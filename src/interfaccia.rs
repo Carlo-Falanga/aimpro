@@ -126,6 +126,8 @@ pub fn spiegazione(s: &Scenario) -> String {
     let secondi = s.regole.durata_ms / 1000.0;
     let conto = if s.regole.tracking() {
         "conta il tempo con il mirino sulla sfera e il tasto sinistro premuto"
+    } else if s.regole.vita > 1 {
+        "tieni premuto per sparare a raffica; conta le sfere abbattute"
     } else {
         "conta i colpi; ogni clic a vuoto è un errore"
     };
@@ -907,8 +909,11 @@ mod test {
     #[test]
     fn la_spiegazione_dice_durata_e_conto() {
         let s = crate::scenari::di_aimpro();
-        assert!(spiegazione(&s[0]).contains("30 secondi, conta i colpi"));
-        assert!(spiegazione(s.iter().find(|x| x.id == "filo").unwrap()).contains("tasto sinistro premuto"));
+        let id = |id: &str| s.iter().find(|x| x.id == id).unwrap();
+        assert!(spiegazione(id("tile-frenzy")).contains("30 secondi, conta i colpi"));
+        assert!(spiegazione(&s[0]).contains("60 secondi, conta i colpi"));
+        assert!(spiegazione(id("smoothbot")).contains("tasto sinistro premuto"));
+        assert!(spiegazione(id("voxtargetswitch")).contains("raffica"));
     }
 
     #[test]

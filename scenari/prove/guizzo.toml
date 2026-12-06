@@ -2,7 +2,7 @@
 formato = 1
 id = "guizzo"
 nome = "Guizzo"
-categoria = "tracking"
+categoria = "smooth-tracking"
 difficolta = "difficile"
 descrizione = "Segui una sfera che cambia direzione all'improvviso, col tasto sinistro premuto."
 durata_s = 30.0

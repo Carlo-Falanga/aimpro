@@ -51,7 +51,7 @@ pub struct Config {
     pub volume: f64,
     /// Il timbro di ogni suono, dal catalogo di `suoni.rs` ("Off" = nessuno).
     pub timbri: Timbri,
-    /// L'id dello scenario scelto nel menu (un file vecchio senza il campo prende lo scatto).
+    /// L'id dello scenario scelto nel menu (un file vecchio senza il campo prende il primo della libreria).
     pub scenario: String,
     /// Dimensione e velocità dei bersagli, 1 = come dice lo scenario (fra 0,5 e 2).
     pub dimensione: f64,
@@ -105,7 +105,7 @@ impl Config {
             suoni: true,
             volume: 50.0,
             timbri: Timbri::default(),
-            scenario: crate::storico::SCATTO.to_string(),
+            scenario: crate::storico::PREDEFINITO.to_string(),
             dimensione: 1.0,
             velocita: 1.0,
             preferiti: Vec::new(),
@@ -158,7 +158,7 @@ impl Config {
         let p = self.parametri().normalizzati();
         (self.dimensione, self.velocita) = (p.dimensione, p.velocita);
         if self.scenario.trim().is_empty() {
-            self.scenario = crate::storico::SCATTO.to_string();
+            self.scenario = crate::storico::PREDEFINITO.to_string();
         }
         let mut visti = Vec::new();
         self.preferiti.retain(|p| {
@@ -338,10 +338,10 @@ mod test {
                 errore: "Thud".into(),
                 comparsa: "Off".into(),
             },
-            scenario: "terna".to_string(),
+            scenario: "tile-frenzy".to_string(),
             dimensione: 1.25,
             velocita: 0.75,
-            preferiti: vec!["filo".to_string(), "terna".to_string()],
+            preferiti: vec!["smoothbot".to_string(), "tile-frenzy".to_string()],
             punteggio_dal_vivo: false,
             primo_avvio_fatto: true,
         };
@@ -471,7 +471,7 @@ controlla_aggiornamenti = false
         .normalizzata();
         assert_eq!(c.moltiplicatore_y, 1.0);
         assert_eq!(c.volume, 50.0);
-        assert_eq!((c.scenario.as_str(), c.dimensione, c.velocita), ("scatto", 2.0, 0.5));
+        assert_eq!((c.scenario.as_str(), c.dimensione, c.velocita), (crate::storico::PREDEFINITO, 2.0, 0.5));
         assert_eq!(c.preferiti, ["a", "b"], "niente doppi né vuoti");
         assert_eq!(c.sensibilita, 0.4);
         assert_eq!(c.fov, 103.0);
@@ -519,7 +519,11 @@ schermo_intero_esclusivo = true
         assert_eq!(avviso, None);
         assert!(c.controlla_aggiornamenti);
         assert!(Config::default().controlla_aggiornamenti, "acceso di base");
-        assert_eq!((c.scenario.as_str(), c.dimensione, c.velocita), ("scatto", 1.0, 1.0), "scenari standard");
+        assert_eq!(
+            (c.scenario.as_str(), c.dimensione, c.velocita),
+            (crate::storico::PREDEFINITO, 1.0, 1.0),
+            "scenari standard"
+        );
         assert!(c.primo_avvio_fatto, "chi aveva già le impostazioni non rivede il primo avvio");
         assert!(c.punteggio_dal_vivo && c.preferiti.is_empty());
         std::fs::write(

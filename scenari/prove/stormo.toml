@@ -2,7 +2,7 @@
 formato = 1
 id = "stormo"
 nome = "Stormo"
-categoria = "cambio"
+categoria = "target-switching"
 difficolta = "estrema"
 descrizione = "Quattro sfere veloci che cambiano direzione: ogni colpo ne fa rinascere una lontano."
 durata_s = 30.0

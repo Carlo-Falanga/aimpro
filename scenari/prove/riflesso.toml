@@ -2,7 +2,7 @@
 formato = 1
 id = "riflesso"
 nome = "Riflesso"
-categoria = "precisione"
+categoria = "static-clicking"
 difficolta = "media"
 descrizione = "Dopo ogni colpo la sfera nuova compare dopo un'attesa a caso: colpiscila appena la vedi."
 durata_s = 30.0

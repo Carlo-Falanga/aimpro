@@ -17,7 +17,10 @@ use crate::sensibilita::{Casuale, Gioco, cm_per_360};
 /// Versione del formato dei file dello storico. Il 2 aggiunge punteggio, tracking e parametri; i file del formato 1
 /// si leggono ancora (punteggio = colpi, parametri standard).
 pub const FORMATO: u32 = 2;
-/// L'id dello scenario scatto, come sta nei file.
+/// L'id dello scenario di partenza, come sta nei file: il primo della libreria.
+pub const PREDEFINITO: &str = "1wall6targets-te";
+/// Lo scenario dei giri di prova nei test (quello di prima, come sta nei file vecchi).
+#[cfg(test)]
 pub const SCATTO: &str = "scatto";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

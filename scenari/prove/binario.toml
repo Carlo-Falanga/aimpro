@@ -2,7 +2,7 @@
 formato = 1
 id = "binario"
 nome = "Binario"
-categoria = "tracking"
+categoria = "smooth-tracking"
 difficolta = "media"
 descrizione = "Una sfera che va avanti e indietro solo in orizzontale, sempre alla stessa altezza."
 durata_s = 30.0

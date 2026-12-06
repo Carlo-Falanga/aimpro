@@ -1,0 +1,23 @@
+# Thin Gauntlet: il nome viene da KovaaK's, la meccanica è di aimpro.
+formato = 1
+id = "thin-gauntlet"
+nome = "Thin Gauntlet"
+categoria = "smooth-tracking"
+difficolta = "difficile"
+descrizione = "Una sfera sottile con spostamenti lunghi in orizzontale: precisione nel seguirla."
+durata_s = 30.0
+punteggio = "tracking"
+
+[bersagli]
+numero = 1
+raggio = 0.18
+distanza = 12.0
+
+[zona]
+imbardata_gradi = 45.0
+beccheggio_min_gradi = 4.0
+beccheggio_max_gradi = 8.0
+
+[movimento]
+tipo = "lineare"
+velocita_gradi_s = 18.0

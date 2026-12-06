@@ -618,8 +618,8 @@ mod test {
         let c = Config::default();
         let f = |r: &str| Filtri { ricerca: r.into(), ..Filtri::default() };
         let nomi = |v: Vec<&Scenario>| v.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-        assert_eq!(nomi(filtra(&s, &f("GUIZ"), &c)), ["guizzo"]);
-        assert_eq!(filtra(&s, &f(""), &c).len(), 26);
+        assert_eq!(nomi(filtra(&s, &f("WHISPH"), &c)), ["whisphere"]);
+        assert_eq!(filtra(&s, &f(""), &c).len(), 25);
         assert!(filtra(&s, &f("nessuno così"), &c).is_empty());
         // "velocita" trova anche "velocità" nella descrizione.
         assert!(semplice("Velocità").contains("velocita"));
@@ -629,9 +629,9 @@ mod test {
     fn i_filtri_per_categoria_difficolta_e_preferiti() {
         let s = di_aimpro();
         let mut c = Config::default();
-        let tracking = Filtri { categoria: Some(Categoria::Tracking), ..Filtri::default() };
+        let tracking = Filtri { categoria: Some(Categoria::SmoothTracking), ..Filtri::default() };
         let t = filtra(&s, &tracking, &c);
-        assert!(t.len() >= 4 && t.iter().all(|x| x.regole.tracking()));
+        assert!(t.len() >= 3 && t.iter().all(|x| x.regole.tracking()));
         let difficili = Filtri { difficolta: Some(Difficolta::Difficile), ..tracking.clone() };
         let d = filtra(&s, &difficili, &c);
         assert!(
@@ -639,19 +639,19 @@ mod test {
         );
         let pref = Filtri { solo_preferiti: true, ..Filtri::default() };
         assert!(filtra(&s, &pref, &c).is_empty());
-        c.cambia_preferito("terna");
-        c.cambia_preferito("filo");
+        c.cambia_preferito("tile-frenzy");
+        c.cambia_preferito("smoothbot");
         let p: Vec<&str> = filtra(&s, &pref, &c).iter().map(|x| x.id.as_str()).collect();
-        assert_eq!(p, ["filo", "terna"], "nell'ordine della libreria");
-        c.cambia_preferito("terna");
-        assert_eq!(c.preferiti, ["filo"]);
+        assert_eq!(p, ["tile-frenzy", "smoothbot"], "nell'ordine della libreria");
+        c.cambia_preferito("tile-frenzy");
+        assert_eq!(c.preferiti, ["smoothbot"]);
     }
 
     #[test]
     fn la_barra_ha_le_cinque_voci_e_lo_scenario_accende_la_libreria() {
         let nomi: Vec<&str> = Pagina::BARRA.iter().map(|(_, n)| *n).collect();
         assert_eq!(nomi, ["Gioca", "Libreria", "Playlist", "Statistiche", "Impostazioni"]);
-        assert_eq!(Pagina::Scenario("filo".into()).voce(), Pagina::Libreria);
+        assert_eq!(Pagina::Scenario("smoothbot".into()).voce(), Pagina::Libreria);
         assert_eq!(Pagina::Statistiche.voce(), Pagina::Statistiche);
     }
 }

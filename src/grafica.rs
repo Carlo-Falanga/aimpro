@@ -480,8 +480,9 @@ impl Grafica {
                 schermo: [self.config.width as f32, self.config.height as f32, frazione, self.scala],
             };
             // Senza sfere (menu, conto alla rovescia) si tengono quelle di prima: niente scrittura in più.
-            let precedenti =
-                self.uniformi_scritte.map_or(([0.0; 4], [SferaGpu::default(); MAX_SFERE]), |u| (u.zona, u.sfere));
+            let precedenti = self
+                .uniformi_scritte
+                .map_or(([0.0; 4], [SferaGpu::default(); MAX_SFERE]), |u| (u.zona, u.sfere));
             let (zona, sfere) = s.sfere.map_or(precedenti, |x| (x.zona, x.dati));
             let stanza = self.tema.colori();
             let u = Uniformi {

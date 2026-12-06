@@ -1,0 +1,23 @@
+# 1wall2targets_smallflicks 60s: il nome viene da KovaaK's, la meccanica è di aimpro.
+formato = 1
+id = "1wall2targets-smallflicks-60s"
+nome = "1wall2targets_smallflicks 60s"
+categoria = "static-clicking"
+difficolta = "media"
+descrizione = "Due sfere a pochi gradi l'una dall'altra: micro scatti continui."
+durata_s = 30.0
+punteggio = "colpi"
+
+[bersagli]
+numero = 2
+raggio = 0.3
+distanza = 12.0
+distanza_minima_gradi = 3.0
+
+[zona]
+imbardata_gradi = 5.0
+beccheggio_min_gradi = -3.0
+beccheggio_max_gradi = 12.0
+
+[movimento]
+tipo = "fermo"
