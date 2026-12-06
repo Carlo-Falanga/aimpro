@@ -660,9 +660,14 @@ fn campo(
     .inner
 }
 
-/// Il punteggio come lo mostra la home: i colpi interi, il tracking al centesimo in percento.
-fn punteggio(v: f64, tracking: bool) -> String {
-    if tracking { format!("{v:.2}%") } else { format!("{v:.0}") }
+/// Il punteggio come lo mostra la home: i colpi interi, il tracking al centesimo in percento, i punti di KovaaK's
+/// al decimo.
+fn punteggio(v: f64, formato: interfaccia::Formato) -> String {
+    match formato {
+        interfaccia::Formato::Percento => format!("{v:.2}%"),
+        interfaccia::Formato::Colpi => format!("{v:.0}"),
+        interfaccia::Formato::Punti => format!("{v:.1}"),
+    }
 }
 
 fn trova<'a>(scenari: &'a [Scenario], id: &str) -> Option<&'a Scenario> {
@@ -1097,6 +1102,13 @@ fn browser(
         |ui| {
             if h.scheda.scenari() {
                 for (n, s) in scenari.iter().enumerate() {
+                    // Con mille scenari si disegnano solo le righe che si vedono: le altre tengono solo il posto
+                    // (niente testo, niente ricerca del record nello storico).
+                    let posto = vec2(ui.available_width(), tl.n(40.0));
+                    if !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, posto)) {
+                        ui.allocate_exact_size(posto, Sense::hover());
+                        continue;
+                    }
                     let a = riga_scenario(ui, tl, n, s, c, info);
                     if a != Azione::Nessuna {
                         azione = a;
@@ -1246,7 +1258,7 @@ fn riga_scenario(ui: &mut Ui, tl: Tela, n: usize, s: &Scenario, c: &mut Config, 
     let record = info
         .storico
         .and_then(|st| st.record_con(&s.id, c.durata_s))
-        .map_or("-".into(), |v| punteggio(v, s.regole.tracking()));
+        .map_or("-".into(), |v| punteggio(v, interfaccia::Formato::di(&s.regole)));
     testo(&p, pos2(x(895.0), y), Align2::RIGHT_CENTER, record, tl.f(17.0, Peso::Normale), BIANCO);
 
     // "+": aggiunge lo scenario a una delle proprie playlist.
@@ -1271,7 +1283,7 @@ fn riga_scenario(ui: &mut Ui, tl: Tela, n: usize, s: &Scenario, c: &mut Config, 
             c.playlist.push(nuova);
         }
     });
-    let risposta = risposta.on_hover_text(interfaccia::spiegazione(s));
+    let risposta = risposta.on_hover_text(interfaccia::spiegazione(s, c.durata_s));
     if risposta.double_clicked() && interfaccia::si_gioca(&info.menu) {
         c.scenario = s.id.clone();
         azione = Azione::Inizia;
@@ -1459,7 +1471,7 @@ fn leaderboard(ui: &mut Ui, tl: Tela, h: &mut Home, c: &Config, info: &InfoHome)
     let Some(s) = trova(info.menu.scenari, &c.scenario).or(info.menu.scenari.first()) else {
         return;
     };
-    let tracking = s.regole.tracking();
+    let formato = interfaccia::Formato::di(&s.regole);
     testo(&p, tl.p(1488.0, 162.0), Align2::CENTER_CENTER, &s.nome, tl.f(22.0, Peso::Grassetto), BIANCO);
     let Some(storico) = info.storico else {
         testo(
@@ -1484,7 +1496,7 @@ fn leaderboard(ui: &mut Ui, tl: Tela, h: &mut Home, c: &Config, info: &InfoHome)
         piccolo.clone(),
         LAVANDA,
     );
-    let med = mediana(&giri).map_or("-".into(), |m| punteggio(m, tracking));
+    let med = mediana(&giri).map_or("-".into(), |m| punteggio(m, formato));
     testo(&p, tl.p(1480.0, 186.0), Align2::CENTER_CENTER, format!("Median: {med}"), piccolo.clone(), LAVANDA);
     let pct = ultimo.and_then(|(_, u)| percentile(&giri, u)).map_or("-".into(), |v| format!("{v:.1}"));
     testo(
@@ -1529,7 +1541,7 @@ fn leaderboard(ui: &mut Ui, tl: Tela, h: &mut Home, c: &Config, info: &InfoHome)
                 pr,
                 pos2(x(1760.0), y),
                 Align2::RIGHT_CENTER,
-                punteggio(g.punteggio(), tracking),
+                punteggio(g.punteggio(), formato),
                 f.clone(),
                 col,
             );

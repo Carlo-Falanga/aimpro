@@ -108,7 +108,10 @@ impl Calcolo {
         let conti = s.conta_per_scenario();
         let quanti = |id: &str| conti.iter().find(|(x, _)| x == id).map_or(0, |(_, n)| *n);
         let mut scenari: Vec<(String, String, bool)> =
-            noti.iter().map(|x| (x.id.clone(), x.nome.clone(), x.regole.tracking())).collect();
+            // Gli scenari di KovaaK's contano punti, non una percentuale (niente tetto a 100 nel grafico).
+            noti.iter()
+                .map(|x| (x.id.clone(), x.nome.clone(), x.regole.tracking() && x.regole.kovaaks.is_none()))
+                .collect();
         for (id, _) in &conti {
             if !scenari.iter().any(|(x, _, _)| x == id) {
                 let tracking = s.giri(id, Periodo::Tutto, adesso_ms).first().is_some_and(|g| g.tracking);
