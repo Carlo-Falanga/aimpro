@@ -13,6 +13,7 @@ Aim trainer nativo per Windows, a bassa latenza, di Carlo. Il contesto del proge
 | Raw Input di Windows | crate `windows` 0.62.2 | count grezzi del mouse, senza accelerazione né cursore, con l'istante QPC di ogni evento |
 | egui, egui-wgpu, egui-winit | 0.37.0 | solo menu, pausa, riepilogo, statistiche e pannello F3: nel frame del giro egui non gira (col pannello aperto, 4 volte al secondo) |
 | glam, bytemuck | 0.34.3, 1.25.2 | vettori e buffer per la GPU |
+| embed-resource | 3.0.12, solo alla compilazione (`build.rs`) | mette `icona/aimpro.ico` dentro l'.exe come risorsa: icona in Esplora risorse, nella barra delle applicazioni e sulla finestra |
 | serde, toml | 1.0.229, 1.2.2 | le impostazioni in `%APPDATA%\aimpro\config.toml` e lo storico dei giri |
 | serde_json | 1.0.154 | solo per leggere la risposta delle API di GitHub nel controllo degli aggiornamenti |
 | WASAPI di Windows | crate `windows` 0.62.2 (`Win32_Media_Audio`) | i suoni, da un thread a parte: nessuna libreria audio in più |

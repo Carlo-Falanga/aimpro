@@ -796,7 +796,7 @@ fn barra(ui: &mut Ui, tl: Tela, h: &mut Home, c: &mut Config, vista: &mut Vista,
         p.line_segment([tl.p(x, 10.0), tl.p(x, 46.0)], Stroke::new(1.0, Color32::from_white_alpha(55)));
     };
 
-    // Il logo: il mirino e il nome, in blu. Riporta alla home.
+    // Il logo: il mirino in lime (lo stesso dell'icona, `icona/aimpro.ico`) e il nome. Riporta alla home.
     let logo = ui.interact(tl.r(36.0, 4.0, 270.0, 52.0), ui.scope_id().with("logo"), Sense::click());
     let centro = tl.p(62.0, 28.0);
     p.circle_stroke(centro, tl.n(15.0), Stroke::new(tl.n(4.5), PRIMARIO));
