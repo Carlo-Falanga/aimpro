@@ -22,6 +22,7 @@ use winit::window::Window;
 use crate::aspetto::{self, ColoriBersaglio, Tema};
 use crate::mirino::{self, Mirino};
 pub use crate::scenari::MAX_SFERE;
+use crate::scenari::Stanza;
 
 /// Punteggio e precisione in percento del giro, per il disegno.
 pub type DalVivo = Option<(u32, Option<u32>)>;
@@ -128,9 +129,6 @@ pub struct StratoEgui<'a> {
     pub nuove: bool,
 }
 
-/// Le misure della stanza: l'occhio sta al centro, ad altezza 1.7.
-pub const STANZA: (f32, f32, f32) = (18.0, 10.0, 18.0);
-
 // Segmenti accesi per cifra: a b c d e f g
 const SEGMENTI: [u8; 10] = [
     0b1111110, 0b0110000, 0b1101101, 0b1111001, 0b0110011, 0b1011011, 0b1011111, 0b1110000, 0b1111111,
@@ -150,6 +148,8 @@ pub struct Grafica {
     p_rett: wgpu::RenderPipeline,
     b_stanza: wgpu::Buffer,
     vertici_stanza: u32,
+    /// La stanza che sta nel buffer.
+    stanza: Stanza,
     b_uniformi: wgpu::Buffer,
     uniformi_scritte: Option<Uniformi>,
     b_rett: wgpu::Buffer,
@@ -168,16 +168,19 @@ pub struct Grafica {
 /// Una faccia della stanza: i quattro angoli e la normale verso l'interno.
 type Faccia = ([f32; 3], [f32; 3], [f32; 3], [f32; 3], [f32; 3]);
 
-fn stanza() -> Vec<f32> {
-    let (x, y, z) = STANZA;
+/// I vertici della stanza `s`: pavimento a y = 0, davanti verso -z, l'occhio sull'asse x = 0, z = 0.
+fn stanza(s: Stanza) -> Vec<f32> {
+    let x = (s.larghezza / 2.0) as f32;
+    let y = s.altezza as f32;
+    let (zf, zd) = (-s.profondita as f32, s.dietro as f32);
     // Sei facce viste da dentro: posizione e normale verso l'interno.
     let facce: [Faccia; 6] = [
-        ([-x, 0.0, -z], [x, 0.0, -z], [x, 0.0, z], [-x, 0.0, z], [0.0, 1.0, 0.0]),
-        ([-x, y, -z], [-x, y, z], [x, y, z], [x, y, -z], [0.0, -1.0, 0.0]),
-        ([-x, 0.0, -z], [-x, y, -z], [x, y, -z], [x, 0.0, -z], [0.0, 0.0, 1.0]),
-        ([-x, 0.0, z], [x, 0.0, z], [x, y, z], [-x, y, z], [0.0, 0.0, -1.0]),
-        ([-x, 0.0, -z], [-x, 0.0, z], [-x, y, z], [-x, y, -z], [1.0, 0.0, 0.0]),
-        ([x, 0.0, -z], [x, y, -z], [x, y, z], [x, 0.0, z], [-1.0, 0.0, 0.0]),
+        ([-x, 0.0, zf], [x, 0.0, zf], [x, 0.0, zd], [-x, 0.0, zd], [0.0, 1.0, 0.0]),
+        ([-x, y, zf], [-x, y, zd], [x, y, zd], [x, y, zf], [0.0, -1.0, 0.0]),
+        ([-x, 0.0, zf], [-x, y, zf], [x, y, zf], [x, 0.0, zf], [0.0, 0.0, 1.0]),
+        ([-x, 0.0, zd], [x, 0.0, zd], [x, y, zd], [-x, y, zd], [0.0, 0.0, -1.0]),
+        ([-x, 0.0, zf], [-x, 0.0, zd], [-x, y, zd], [-x, y, zf], [1.0, 0.0, 0.0]),
+        ([x, 0.0, zf], [x, y, zf], [x, y, zd], [x, 0.0, zd], [-1.0, 0.0, 0.0]),
     ];
     let mut out = Vec::with_capacity(36 * 6);
     for (a, b, c, d, n) in facce {
@@ -352,11 +355,11 @@ impl Grafica {
         );
 
         crate::sistema::segna_memoria("shader e pipeline");
-        let dati_stanza = stanza();
+        let dati_stanza = stanza(Stanza::STANDARD);
         let b_stanza = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("stanza"),
             contents: bytemuck::cast_slice(&dati_stanza),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let b_rett = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("rettangoli"),
@@ -384,6 +387,7 @@ impl Grafica {
             p_rett,
             b_stanza,
             vertici_stanza: (dati_stanza.len() / 6) as u32,
+            stanza: Stanza::STANDARD,
             b_uniformi,
             uniformi_scritte: None,
             b_rett,
@@ -396,6 +400,15 @@ impl Grafica {
             colori: ColoriBersaglio::default(),
             tema: Tema::Grafite,
         })
+    }
+
+    /// La stanza dello scenario: se cambia, il buffer si scrive di nuovo (si chiama all'inizio del giro, fuori dal
+    /// frame; il numero di vertici è sempre lo stesso).
+    pub fn imposta_stanza(&mut self, s: Stanza) {
+        if s != self.stanza {
+            self.queue.write_buffer(&self.b_stanza, 0, bytemuck::cast_slice(&stanza(s)));
+            self.stanza = s;
+        }
     }
 
     /// Mirino, colori dei bersagli e tema della stanza: vanno in scheda video al prossimo frame, una volta sola.

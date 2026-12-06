@@ -10,14 +10,22 @@ punteggio = "colpi"
 
 [bersagli]
 numero = 3
-raggio = 0.45
-distanza = 12.0
-distanza_minima_gradi = 6.0
+raggio = 0.5
+distanza_minima_gradi = 8.0
+sulla_parete = true             # sulla parete di fronte, come nei "1wall" di KovaaK's
 
 [zona]
-imbardata_gradi = 10.0
-beccheggio_min_gradi = -6.0
-beccheggio_max_gradi = 14.0
+imbardata_gradi = 22.0
+beccheggio_min_gradi = -22.0
+beccheggio_max_gradi = 21.0
 
 [movimento]
 tipo = "fermo"
+
+# La stanza della mappa di KovaaK's, in proporzione: una stanza quadrata con la parete davanti, l'occhio a metà altezza.
+[stanza]
+larghezza = 10.0
+altezza = 10.0
+profondita = 9.6
+dietro = 0.4
+occhio = 5.2

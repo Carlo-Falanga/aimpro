@@ -443,7 +443,11 @@ impl App {
         self.parametri_giro =
             self.scenari[self.scenario_giro].regole.parametri_che_valgono(self.config.parametri());
         let regole = self.scenari[self.scenario_giro].regole.con(self.parametri_giro);
-        self.giro = Giro::new(OCCHIO, Caso::new(tempo::qpc() as u64), regole);
+        self.giro = Giro::new(regole.stanza.occhio_mondo(), Caso::new(tempo::qpc() as u64), regole);
+        // La stanza dello scenario: il buffer si rifà qui, fuori dal frame, solo se cambia.
+        if let Some(g) = self.grafica.as_mut() {
+            g.imposta_stanza(regole.stanza);
+        }
         let v = self.variazione();
         let fattore = self.casuale.inizia(&v);
         self.imposta_fattore(fattore);
@@ -605,7 +609,7 @@ impl App {
                 altro: [
                     (m.t0 / 1000.0) as f32,
                     r.raggio as f32,
-                    r.distanza as f32,
+                    r.distanza_shader() as f32,
                     (g.comparsa(i) / 1000.0) as f32,
                 ],
             };
@@ -633,8 +637,14 @@ impl App {
         // In pausa il conto alla rovescia non si vede: sopra c'è il riquadro della pausa.
         let conto = if nel_giro && self.stato == Stato::Giro { self.giro.conto(tempo_ms) } else { None };
         Scena {
-            vp: camera::vista_proiezione(OCCHIO, self.imbardata, self.beccheggio, self.fov_y, proporzione),
-            occhio: OCCHIO,
+            vp: camera::vista_proiezione(
+                self.giro.occhio(),
+                self.imbardata,
+                self.beccheggio,
+                self.fov_y,
+                proporzione,
+            ),
+            occhio: self.giro.occhio(),
             destra,
             su: destra.cross(avanti),
             // Durante il conto alla rovescia le sfere non si vedono: compaiono quando il giro parte.

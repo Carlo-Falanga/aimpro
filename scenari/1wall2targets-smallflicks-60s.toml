@@ -10,14 +10,22 @@ punteggio = "colpi"
 
 [bersagli]
 numero = 2
-raggio = 0.3
-distanza = 12.0
-distanza_minima_gradi = 3.0
+raggio = 0.08
+distanza = 6.0
+distanza_minima_gradi = 2.0
 
 [zona]
-imbardata_gradi = 5.0
-beccheggio_min_gradi = -3.0
-beccheggio_max_gradi = 12.0
+imbardata_gradi = 6.0
+beccheggio_min_gradi = -8.0
+beccheggio_max_gradi = 8.0
 
 [movimento]
 tipo = "fermo"
+
+# La stanza della mappa di KovaaK's, in proporzione: la stanza di Tile Frenzy; le sfere a metà strada, come i suoi strati.
+[stanza]
+larghezza = 10.0
+altezza = 10.0
+profondita = 9.6
+dietro = 0.4
+occhio = 4.8

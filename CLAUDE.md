@@ -182,6 +182,7 @@ distanza_minima_gradi = 10.0      # fra le sfere e dalla sfera di prima, 0-40
 ritardo_min_ms = 0                # attesa a caso prima che una sfera nuova compaia (reazione), 0-10000
 ritardo_max_ms = 0
 vita = 1                          # colpi della raffica per abbattere una sfera, 1-60 (solo negli scenari a colpi)
+sulla_parete = false              # le sfere nascono appoggiate alla parete di fronte (ognuna alla sua distanza)
 
 [zona]                            # dove nascono le sfere, in gradi dal centro
 imbardata_gradi = 40.0            # 0-80, a destra e a sinistra
@@ -193,7 +194,22 @@ tipo = "lineare"                  # "fermo", "lineare" (rimbalza ai bordi della 
 velocita_gradi_s = 12.0           # 0-180
 cambio_min_ms = 400               # solo per "casuale": ogni quanto cambia direzione, 50-10000
 cambio_max_ms = 900
+
+[stanza]                          # se manca, la stanza di sempre: 36 x 10 m, parete a 18 m, occhio a 1,7 m
+larghezza = 12.3                  # metri, 4-60; l'occhio sta nel mezzo
+altezza = 12.3                    # 3-40
+profondita = 11.9                 # dall'occhio alla parete di fronte, 3-40
+dietro = 0.4                      # dall'occhio alla parete dietro, 0,3-40 (1 se manca)
+occhio = 6.1                      # altezza dell'occhio dal pavimento
 ```
+
+Gli scenari "1wall" (1wall6targets TE e small, Tile Frenzy, 1wall5targets_pasu, e la stanza di
+1wall2targets_smallflicks) hanno la stanza della loro mappa di KovaaK's, letta dai file `.sce` originali e portata in
+metri in proporzione: una scatola quasi cubica con l'occhio a metà altezza e la parete di fronte, dove nascono le
+sfere (Carlo, 06/12/2026: su KovaaK's cambia la stanza, non solo dove stanno i pallini). Sulla parete il punto si
+sceglie uniforme sul rettangolo della zona portato sulla parete, e la zona (con le sfere al 200%) deve stare dentro
+la parete. Una sfera che si muove resta appoggiata alla parete (la distanza si ricalcola con l'angolo, nel giro e
+nello shader).
 
 Campi sconosciuti o valori fuori dai limiti rendono il file rovinato (l'avviso dice la riga o il campo); anche una
 sfera troppo grande per la sua distanza (il raggio, al 200%, non può superare un quarto della distanza). Se la zona
