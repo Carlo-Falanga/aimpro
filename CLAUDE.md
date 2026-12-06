@@ -78,8 +78,9 @@ Release compilata con `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`.
   Fonti e date nel commento in cima a
   `sensibilita.rs`. Sensibilità verticale con un moltiplicatore (`camera::ruota`); sensibilità a caso entro ±N%, a
   ogni giro o ogni N secondi di gioco, col valore usato nel riepilogo (il banco non la usa).
-  Gli scenari durano 30 secondi (lo standard scelto da Carlo il 22/11/2026). Record e statistiche sono per id di
-  scenario: uno scenario con un'altra durata ha un altro id. Ogni clic si valuta con la visuale e con le posizioni
+  La durata di ogni giro è nelle impostazioni, 60 secondi di base, per tutti gli scenari (Carlo, 06/12/2026: "di
+  base lo portiamo a 60, poi se uno vuole dalle impostazioni se lo mette come vuole"; prima lo standard era 30 s).
+  Record e statistiche sono per id di scenario, e il record si confronta solo fra giri della stessa durata. Ogni clic si valuta con la visuale e con le posizioni
   delle sfere del suo istante; il tracking somma il tempo con il mirino su una sfera e il tasto sinistro giù, fra un
   evento del tasto e l'altro e a ogni frame. Nel tracking e negli scenari coi bersagli con vita il tasto tenuto
   giù spara a raffica, 15 colpi al secondo (`RAFFICA_MS`), anche cliccando: un bersaglio con vita N cade al colpo
@@ -149,7 +150,7 @@ l'ultima).
 
 ## Gli scenari
 
-La libreria di aimpro ha 25 scenari, tutti da 30 secondi, coi nomi e le categorie di KovaaK's (scelta di Carlo,
+La libreria di aimpro ha 25 scenari (scritti da 30 secondi; si giocano con la durata delle impostazioni), coi nomi e le categorie di KovaaK's (scelta di Carlo,
 06/12/2026; le meccaniche sono di aimpro), scelti ben diversi fra loro: Static Clicking (1wall6targets TE,
 1wall 6targets small, Tile Frenzy, Wide Wall 3 Targets, 1wall2targets_smallflicks 60s, Reflex Flick - Easy),
 Target Switching coi bersagli con vita (voxTargetSwitch, patTargetSwitch, domiSwitch, tamTargetSwitch Smooth Easy,
@@ -173,7 +174,7 @@ categoria = "target-switching"    # static-clicking, target-switching, dynamic-c
                                   # precisione); se manca, dalle regole
 difficolta = "media"              # facile, media (se manca), difficile, estrema
 descrizione = "Due sfere ferme."  # al più 200 caratteri
-durata_s = 30.0                   # 5-300, 30 se manca (lo standard)
+durata_s = 30.0                   # 5-300, 30 se manca; nel giro vale la durata delle impostazioni
 punteggio = "colpi"               # "colpi" o "tracking"
 
 [bersagli]

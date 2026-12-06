@@ -1245,7 +1245,7 @@ fn riga_scenario(ui: &mut Ui, tl: Tela, n: usize, s: &Scenario, c: &mut Config, 
     testo_corto(&p, pos2(x(611.0), y), s.categoria.nome(), tl.f(17.0, Peso::Normale), GRIGIO, tl.n(200.0));
     let record = info
         .storico
-        .and_then(|st| st.record(&s.id))
+        .and_then(|st| st.record_con(&s.id, c.durata_s))
         .map_or("-".into(), |v| punteggio(v, s.regole.tracking()));
     testo(&p, pos2(x(895.0), y), Align2::RIGHT_CENTER, record, tl.f(17.0, Peso::Normale), BIANCO);
 
@@ -1473,7 +1473,7 @@ fn leaderboard(ui: &mut Ui, tl: Tela, h: &mut Home, c: &Config, info: &InfoHome)
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         return;
     };
-    let giri = classifica(storico, &s.id, h.solo_standard);
+    let giri = classifica(storico, &s.id, h.solo_standard, c.durata_s);
     let ultimo = giri.iter().max_by_key(|g| g.istante_ms).map(|g| (g.istante_ms, g.punteggio()));
     let piccolo = tl.f(17.0, Peso::Grassetto);
     testo(
@@ -1872,8 +1872,18 @@ fn pannello_playlist(
 
 /// I giri dello scenario per la Leaderboard, dal migliore: solo quelli standard se `solo_standard`. A parità di
 /// punteggio prima il più vecchio (il record l'ha fatto lui).
-pub fn classifica<'a>(storico: &'a Storico, id: &'a str, solo_standard: bool) -> Vec<&'a GiroSalvato> {
-    let mut v: Vec<&GiroSalvato> = storico.giri_di(id).filter(|g| !solo_standard || g.standard()).collect();
+/// I giri dello scenario dal migliore; con `solo_standard` solo quelli coi parametri standard e lunghi `durata_s`
+/// (come il record: un giro da 60 s non si confronta con uno da 30).
+pub fn classifica<'a>(
+    storico: &'a Storico,
+    id: &'a str,
+    solo_standard: bool,
+    durata_s: f64,
+) -> Vec<&'a GiroSalvato> {
+    let mut v: Vec<&GiroSalvato> = storico
+        .giri_di(id)
+        .filter(|g| !solo_standard || (g.standard() && (g.durata_s - durata_s).abs() < 0.5))
+        .collect();
     v.sort_by(|a, b| b.punteggio().total_cmp(&a.punteggio()).then(a.istante_ms.cmp(&b.istante_ms)));
     v
 }
@@ -1989,11 +1999,19 @@ mod test {
             }
             st.aggiungi(g, ora(i as u16)).1.unwrap();
         }
-        let tutti = classifica(&st, id, false);
+        let tutti = classifica(&st, id, false, 30.0);
         let p: Vec<f64> = tutti.iter().map(|g| g.punteggio()).collect();
         assert_eq!(p, [45.0, 45.0, 38.0, 30.0]);
         assert!(tutti[0].istante_ms < tutti[1].istante_ms, "a pari punti prima il più vecchio");
-        let standard = classifica(&st, id, true);
+        // Un giro da 60 s non entra nella classifica standard da 30, e da solo fa quella da 60.
+        let mut lungo = giro_di_prova(50, 2_000);
+        lungo.durata_s = 60.0;
+        st.aggiungi(lungo, ora(9)).1.unwrap();
+        assert_eq!(classifica(&st, id, true, 60.0).len(), 1);
+        assert_eq!(classifica(&st, id, false, 30.0).len(), 5);
+        let tutti =
+            classifica(&st, id, false, 30.0).into_iter().filter(|g| g.durata_s < 31.0).collect::<Vec<_>>();
+        let standard = classifica(&st, id, true, 30.0);
         assert_eq!(standard.len(), 3);
         assert_eq!(mediana(&standard), Some(45.0));
         assert_eq!(mediana(&tutti), Some(41.5));
@@ -2022,7 +2040,7 @@ mod test {
         for (i, colpi) in [10u32, 20, 30, 40, 50].into_iter().enumerate() {
             st.aggiungi(giro_di_prova(colpi, 1_000 + i as i64), ora(i as u16)).1.unwrap();
         }
-        let g = classifica(&st, crate::storico::SCATTO, false);
+        let g = classifica(&st, crate::storico::SCATTO, false, 30.0);
         assert_eq!(percentile(&g, 50.0), Some(100.0));
         assert_eq!(percentile(&g, 10.0), Some(0.0));
         assert_eq!(percentile(&g, 30.0), Some(50.0));

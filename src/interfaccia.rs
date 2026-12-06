@@ -6,7 +6,7 @@
 use egui::{Align2, Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 
 use crate::aggiornamento::Stato as StatoAggiornamento;
-use crate::config::{Config, LIMITI_DPI, LIMITI_FOV, LIMITI_FPS, LIMITI_MOLTIPLICATORE_Y};
+use crate::config::{Config, LIMITI_DPI, LIMITI_DURATA, LIMITI_FOV, LIMITI_FPS, LIMITI_MOLTIPLICATORE_Y};
 use crate::giro::Riepilogo;
 use crate::scenari::{Parametri, Scenario};
 use crate::sensibilita::{
@@ -477,6 +477,19 @@ pub fn righe_sensibilita(ui: &mut Ui, c: &mut Config, complete: bool) -> bool {
     ui.label("DPI del mouse");
     cambiato |=
         ui.add(egui::DragValue::new(&mut c.dpi).range(LIMITI_DPI.0..=LIMITI_DPI.1).speed(10.0)).changed();
+    ui.end_row();
+
+    ui.label("Durata di ogni giro");
+    cambiato |= ui
+        .add(
+            egui::DragValue::new(&mut c.durata_s)
+                .range(LIMITI_DURATA.0..=LIMITI_DURATA.1)
+                .speed(1.0)
+                .fixed_decimals(0)
+                .suffix(" s"),
+        )
+        .on_hover_text("Per tutti gli scenari. I record si confrontano solo fra giri della stessa durata.")
+        .changed();
     ui.end_row();
     cambiato
 }

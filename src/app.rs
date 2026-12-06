@@ -442,7 +442,9 @@ impl App {
         self.scenario_giro = self.indice_scenario();
         self.parametri_giro =
             self.scenari[self.scenario_giro].regole.parametri_che_valgono(self.config.parametri());
-        let regole = self.scenari[self.scenario_giro].regole.con(self.parametri_giro);
+        let mut regole = self.scenari[self.scenario_giro].regole.con(self.parametri_giro);
+        // La durata è quella delle impostazioni, per tutti gli scenari.
+        regole.durata_ms = self.config.durata_s * 1000.0;
         self.giro = Giro::new(regole.stanza.occhio_mondo(), Caso::new(tempo::qpc() as u64), regole);
         // La stanza dello scenario: il buffer si rifà qui, fuori dal frame, solo se cambia.
         if let Some(g) = self.grafica.as_mut() {

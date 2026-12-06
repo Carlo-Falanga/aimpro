@@ -17,6 +17,10 @@ pub const LIMITI_DPI: (f64, f64) = (100.0, 64000.0);
 pub const LIMITI_FPS: (u32, u32) = (30, 2000);
 pub const LIMITI_MOLTIPLICATORE_Y: (f64, f64) = (0.1, 10.0);
 pub const LIMITI_VOLUME: (f64, f64) = (0.0, 100.0);
+/// Secondi di un giro (Carlo, 06/12/2026: "di base lo portiamo a 60, poi se uno vuole dalle impostazioni se lo mette
+/// come vuole").
+pub const LIMITI_DURATA: (f64, f64) = (10.0, 300.0);
+pub const DURATA_DI_BASE: f64 = 60.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -65,6 +69,8 @@ pub struct Config {
     /// La pagina del primo avvio (gioco, sensibilità, DPI) è già stata vista. Un file di prima senza il campo l'ha
     /// già vista: chi aveva le impostazioni le ha già scelte.
     pub primo_avvio_fatto: bool,
+    /// La durata di ogni giro, in secondi, per tutti gli scenari (60 di base, come KovaaK's).
+    pub durata_s: f64,
 }
 
 impl Default for Config {
@@ -108,6 +114,7 @@ impl Config {
             volume: 50.0,
             timbri: Timbri::default(),
             scenario: crate::storico::PREDEFINITO.to_string(),
+            durata_s: DURATA_DI_BASE,
             dimensione: 1.0,
             velocita: 1.0,
             preferiti: Vec::new(),
@@ -142,6 +149,9 @@ impl Config {
         }
         if !dentro(self.volume, LIMITI_VOLUME) {
             self.volume = p.volume;
+        }
+        if !dentro(self.durata_s, LIMITI_DURATA) {
+            self.durata_s = DURATA_DI_BASE;
         }
         self.timbri = self.timbri.normalizzati();
         self.variazione = self.variazione.normalizzata();
@@ -352,6 +362,7 @@ mod test {
             }],
             punteggio_dal_vivo: false,
             primo_avvio_fatto: true,
+            durata_s: 45.0,
         };
         salva(&p, &c).unwrap();
         assert_eq!(carica(&p), (c, None));
