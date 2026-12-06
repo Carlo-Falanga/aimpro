@@ -13,6 +13,7 @@ mod allocazioni;
 mod app;
 mod aspetto;
 mod banco;
+mod bersagli;
 mod camera;
 mod cifre;
 mod config;
