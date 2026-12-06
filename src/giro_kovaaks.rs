@@ -58,7 +58,7 @@ impl StatoKovaaks {
             let raggio = k.profili[i].sagoma.raggio;
             let mezza = (stanza.larghezza / 2.0 - raggio).max(0.0);
             *r = Recinto {
-                x: (-mezza, mezza),
+                x: (stanza.lato - mezza, stanza.lato + mezza),
                 z: (-stanza.profondita + raggio, (stanza.dietro - raggio).max(-stanza.profondita + raggio)),
             };
         }

@@ -91,12 +91,15 @@ pub struct Stanza {
     pub profondita: f64,
     pub dietro: f64,
     pub occhio: f64,
+    /// Dove sta il centro della stanza rispetto all'occhio, verso destra (0 = in mezzo; le mappe di KovaaK's hanno
+    /// il giocatore anche fuori centro).
+    pub lato: f64,
 }
 
 impl Stanza {
     /// La stanza di sempre, bassa e larga, con l'occhio all'altezza di una persona in piedi.
     pub const STANDARD: Stanza =
-        Stanza { larghezza: 36.0, altezza: 10.0, profondita: 18.0, dietro: 18.0, occhio: 1.7 };
+        Stanza { larghezza: 36.0, altezza: 10.0, profondita: 18.0, dietro: 18.0, occhio: 1.7, lato: 0.0 };
 
     /// Dove sta l'occhio, nelle coordinate del mondo (pavimento a y = 0, davanti verso -z).
     pub fn occhio_mondo(&self) -> glam::DVec3 {
@@ -323,6 +326,9 @@ struct FileStanza {
     #[serde(default = "un_metro")]
     dietro: f64,
     occhio: f64,
+    /// Il centro della stanza a destra dell'occhio (0 se manca).
+    #[serde(default)]
+    lato: f64,
 }
 
 impl FileStanza {
@@ -334,12 +340,14 @@ impl FileStanza {
         fra("stanza.profondita", s.profondita, 3.0, largo)?;
         fra("stanza.dietro", s.dietro, 0.3, largo)?;
         fra("stanza.occhio", s.occhio, 0.5, s.altezza - 0.5)?;
+        fra("stanza.lato", s.lato, -(s.larghezza / 2.0 - 0.2), s.larghezza / 2.0 - 0.2)?;
         Ok(Stanza {
             larghezza: s.larghezza,
             altezza: s.altezza,
             profondita: s.profondita,
             dietro: s.dietro,
             occhio: s.occhio,
+            lato: s.lato,
         })
     }
 }
@@ -918,7 +926,7 @@ occhio = 6
         let s = leggi(&format!("{MIO}{stanza}")).unwrap();
         assert_eq!(
             s.regole.stanza,
-            Stanza { larghezza: 12.0, altezza: 12.0, profondita: 14.0, dietro: 1.0, occhio: 6.0 }
+            Stanza { larghezza: 12.0, altezza: 12.0, profondita: 14.0, dietro: 1.0, occhio: 6.0, lato: 0.0 }
         );
         // L'occhio deve stare nella stanza.
         let fuori = stanza.replace("occhio = 6", "occhio = 12");

@@ -188,19 +188,20 @@ pub struct Grafica {
 /// Una faccia della stanza: i quattro angoli e la normale verso l'interno.
 type Faccia = ([f32; 3], [f32; 3], [f32; 3], [f32; 3], [f32; 3]);
 
-/// I vertici della stanza `s`: pavimento a y = 0, davanti verso -z, l'occhio sull'asse x = 0, z = 0.
+/// I vertici della stanza `s`: pavimento a y = 0, davanti verso -z, l'occhio in x = 0, z = 0.
 fn stanza(s: Stanza) -> Vec<f32> {
-    let x = (s.larghezza / 2.0) as f32;
+    // Le pareti di lato: la stanza può essere spostata rispetto all'occhio (`lato`).
+    let (x0, x1) = ((s.lato - s.larghezza / 2.0) as f32, (s.lato + s.larghezza / 2.0) as f32);
     let y = s.altezza as f32;
     let (zf, zd) = (-s.profondita as f32, s.dietro as f32);
     // Sei facce viste da dentro: posizione e normale verso l'interno.
     let facce: [Faccia; 6] = [
-        ([-x, 0.0, zf], [x, 0.0, zf], [x, 0.0, zd], [-x, 0.0, zd], [0.0, 1.0, 0.0]),
-        ([-x, y, zf], [-x, y, zd], [x, y, zd], [x, y, zf], [0.0, -1.0, 0.0]),
-        ([-x, 0.0, zf], [-x, y, zf], [x, y, zf], [x, 0.0, zf], [0.0, 0.0, 1.0]),
-        ([-x, 0.0, zd], [x, 0.0, zd], [x, y, zd], [-x, y, zd], [0.0, 0.0, -1.0]),
-        ([-x, 0.0, zf], [-x, 0.0, zd], [-x, y, zd], [-x, y, zf], [1.0, 0.0, 0.0]),
-        ([x, 0.0, zf], [x, y, zf], [x, y, zd], [x, 0.0, zd], [-1.0, 0.0, 0.0]),
+        ([x0, 0.0, zf], [x1, 0.0, zf], [x1, 0.0, zd], [x0, 0.0, zd], [0.0, 1.0, 0.0]),
+        ([x0, y, zf], [x0, y, zd], [x1, y, zd], [x1, y, zf], [0.0, -1.0, 0.0]),
+        ([x0, 0.0, zf], [x0, y, zf], [x1, y, zf], [x1, 0.0, zf], [0.0, 0.0, 1.0]),
+        ([x0, 0.0, zd], [x1, 0.0, zd], [x1, y, zd], [x0, y, zd], [0.0, 0.0, -1.0]),
+        ([x0, 0.0, zf], [x0, 0.0, zd], [x0, y, zd], [x0, y, zf], [1.0, 0.0, 0.0]),
+        ([x1, 0.0, zf], [x1, y, zf], [x1, y, zd], [x1, 0.0, zd], [-1.0, 0.0, 0.0]),
     ];
     let mut out = Vec::with_capacity(36 * 6);
     for (a, b, c, d, n) in facce {
