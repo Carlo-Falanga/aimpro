@@ -112,6 +112,8 @@ pub struct App {
     /// La sintesi di ogni giro per la schermata Statistiche, letta insieme allo storico.
     statistiche: Statistiche,
     storico_in_arrivo: Option<std::thread::JoinHandle<(Storico, Statistiche)>>,
+    /// Gli scenari letti dai file, in arrivo dal thread partito in `new`: li raccoglie `raccogli_scenari`.
+    scenari_in_arrivo: Option<std::thread::JoinHandle<(Vec<Scenario>, Vec<String>)>>,
     /// Cosa si guarda nella schermata Statistiche.
     vista: Vista,
     /// Quando è partito aimpro: i giri da qui in poi sono la sessione.
@@ -219,11 +221,11 @@ impl App {
         // Il banco li accende solo nella sua fase coi suoni.
         let suoni = Suoni::avvia(banco.is_none() && config.suoni, config.volume, &config.timbri.nomi());
         // Il banco usa solo gli scenari di aimpro: le sue misure non dipendono dai file di chi gioca.
-        let (scenari, avvisi_scenari) = if banco.is_some() {
-            (scenari::di_aimpro(), Vec::new())
-        } else {
-            scenari::carica(&scenari::cartella_predefinita())
-        };
+        // I file degli scenari (anche mille, convertiti da KovaaK's) si leggono in un thread mentre si crea la
+        // grafica: fino ad allora ci sono quelli di aimpro (`raccogli_scenari`).
+        let (scenari, avvisi_scenari) = (scenari::di_aimpro(), Vec::new());
+        let scenari_in_arrivo =
+            banco.is_none().then(|| std::thread::spawn(|| scenari::carica(&scenari::cartella_predefinita())));
         let regole = scenari[0].regole;
         let scenario_statistiche = config.scenario.clone();
         let mut app = App {
@@ -248,6 +250,7 @@ impl App {
             storico: banco.is_some().then(Storico::vuoto),
             statistiche: Statistiche::default(),
             storico_in_arrivo: banco.is_none().then(|| std::thread::spawn(carica_storico)),
+            scenari_in_arrivo,
             vista: Vista::di(scenario_statistiche),
             avvio_ms: avvio,
             confronto: None,
@@ -419,6 +422,15 @@ impl App {
 
     pub fn scenario(&self) -> &Scenario {
         &self.scenari[self.scenario_giro.min(self.scenari.len() - 1)]
+    }
+
+    /// Prende gli scenari letti dal thread di `new` (aspetta, se non ha finito). Si chiama appena c'è la grafica,
+    /// prima di qualunque giro: lo scenario scelto si ritrova per id, quindi gli indici non cambiano sotto un giro.
+    fn raccogli_scenari(&mut self) {
+        if let Some((scenari, avvisi)) = self.scenari_in_arrivo.take().and_then(|t| t.join().ok()) {
+            self.scenari = scenari;
+            self.avvisi_scenari = avvisi;
+        }
     }
 
     /// Sceglie lo scenario (lo usa il banco); dice se c'è.
@@ -1157,6 +1169,7 @@ impl ApplicationHandler for App {
         match Grafica::new(finestra.clone(), self.config.vsync) {
             Ok(g) => {
                 self.grafica = Some(g);
+                self.raccogli_scenari();
                 // Mirino, colori e tema vanno alla grafica appena c'è.
                 self.applica_config();
             }

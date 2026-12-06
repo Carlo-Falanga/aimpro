@@ -693,21 +693,26 @@ pub fn cartella_predefinita() -> PathBuf {
     config.parent().map_or_else(|| PathBuf::from("scenari"), |p| p.join("scenari"))
 }
 
+/// Quanti file di scenario si leggono al più (i 1000 più giocati di KovaaK's e quelli di Voltaic ci stanno).
+const MAX_FILE: usize = 3000;
+
 /// Gli scenari di aimpro e poi quelli della cartella (in ordine di nome del file), con un avviso per ogni file
 /// saltato. Una cartella che non c'è non è un errore.
 pub fn carica(cartella: &Path) -> (Vec<Scenario>, Vec<String>) {
     let mut scenari = di_aimpro();
     let mut avvisi = Vec::new();
-    let Ok(voci) = std::fs::read_dir(cartella) else {
-        return (scenari, avvisi);
-    };
-    let mut file: Vec<PathBuf> = voci
-        .flatten()
-        .map(|v| v.path())
+    // La cartella degli scenari e la sua sottocartella `kovaaks`, dove `aimpro --converti` mette quelli convertiti.
+    let mut file: Vec<PathBuf> = [cartella.to_path_buf(), cartella.join("kovaaks")]
+        .iter()
+        .filter_map(|c| std::fs::read_dir(c).ok())
+        .flat_map(|voci| voci.flatten().map(|v| v.path()))
         .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("toml")))
         .collect();
     file.sort();
-    for p in file.into_iter().take(200) {
+    if file.len() > MAX_FILE {
+        avvisi.push(format!("{} scenari nella cartella: letti i primi {MAX_FILE}", file.len()));
+    }
+    for p in file.into_iter().take(MAX_FILE) {
         let nome = p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let letto = std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| leggi(&t));
         match letto {
@@ -1047,5 +1052,20 @@ sulla_parete = true",
         // Al 200% sarebbe una sfera di 4 m a 3 m dall'occhio.
         let t = MIO.replace("raggio = 0.5", "raggio = 2.0\ndistanza = 3.0");
         assert!(leggi(&t).unwrap_err().contains("troppo grande"), "{:?}", leggi(&t).err());
+    }
+}
+
+#[cfg(test)]
+mod prova_cartella {
+    /// Solo a mano: `AIMPRO_CARTELLA_SCENARI=<cartella> cargo test --release carica_la_cartella -- --nocapture`.
+    #[test]
+    fn carica_la_cartella() {
+        let Ok(c) = std::env::var("AIMPRO_CARTELLA_SCENARI") else { return };
+        let t = std::time::Instant::now();
+        let (s, avvisi) = super::carica(std::path::Path::new(&c));
+        println!("{} scenari in {:?}, {} avvisi", s.len(), t.elapsed(), avvisi.len());
+        for a in avvisi.iter().take(10) {
+            println!("  {a}");
+        }
     }
 }
