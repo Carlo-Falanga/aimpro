@@ -115,16 +115,16 @@ fn mipmap(primo: Vec<u8>, mut w: u32, mut h: u32) -> Vec<Vec<u8>> {
     livelli
 }
 
-/// Le cifre di `n` (al massimo 3, senza zeri davanti) in `out`, dalla più significativa; dice quante sono.
-pub fn cifre_di(n: u32, out: &mut [usize; 3]) -> usize {
-    let n = n.min(999);
-    let quante = if n >= 100 {
-        3
-    } else if n >= 10 {
-        2
-    } else {
-        1
-    };
+/// Quante cifre al più ha un numero del giro: i punti degli scenari di KovaaK's arrivano alle migliaia.
+pub const MAX_CIFRE: usize = 6;
+
+/// Le cifre di `n` (al massimo `MAX_CIFRE`, senza zeri davanti) in `out`, dalla più significativa; dice quante sono.
+pub fn cifre_di(n: u32, out: &mut [usize; MAX_CIFRE]) -> usize {
+    let n = n.min(999_999);
+    let mut quante = 1;
+    while quante < MAX_CIFRE && n >= 10u32.pow(quante as u32) {
+        quante += 1;
+    }
     let mut resto = n;
     for i in (0..quante).rev() {
         out[i] = (resto % 10) as usize;
@@ -158,9 +158,11 @@ mod test {
 
     #[test]
     fn le_cifre_di_un_numero() {
-        let mut o = [0; 3];
+        let mut o = [0; MAX_CIFRE];
         assert_eq!((cifre_di(7, &mut o), o[0]), (1, 7));
         assert_eq!((cifre_di(42, &mut o), o[..2].to_vec()), (2, vec![4, 2]));
-        assert_eq!((cifre_di(1234, &mut o), o), (3, [9, 9, 9]));
+        assert_eq!((cifre_di(1234, &mut o), o[..4].to_vec()), (4, vec![1, 2, 3, 4]));
+        assert_eq!((cifre_di(100, &mut o), o[..3].to_vec()), (3, vec![1, 0, 0]));
+        assert_eq!((cifre_di(5_000_000, &mut o), o), (6, [9; 6]));
     }
 }

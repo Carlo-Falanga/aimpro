@@ -18,6 +18,7 @@ mod camera;
 mod cifre;
 mod config;
 mod giro;
+mod giro_kovaaks;
 mod grafica;
 mod home;
 mod impostazioni;

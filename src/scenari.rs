@@ -141,6 +141,9 @@ impl Regole {
 
     /// Col tasto tenuto giù si spara a raffica: nel tracking e coi bersagli che hanno vita.
     pub fn raffica(&self) -> bool {
+        if let Some(k) = &self.kovaaks {
+            return k.arma.automatica;
+        }
         self.tracking() || self.vita > 1
     }
 
@@ -167,6 +170,11 @@ impl Regole {
     /// I parametri che contano davvero per questo scenario: con le sfere ferme la velocità non cambia niente, quindi
     /// vale come standard (e il giro può fare record).
     pub fn parametri_che_valgono(&self, p: Parametri) -> Parametri {
+        // Gli scenari di KovaaK's si giocano come sono: dimensione e velocità non li toccano, il giro resta
+        // standard.
+        if self.kovaaks.is_some() {
+            return Parametri::STANDARD;
+        }
         if self.movimento == TipoMovimento::Fermo { Parametri { velocita: 1.0, ..p } } else { p }
     }
 }

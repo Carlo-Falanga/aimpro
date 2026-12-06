@@ -7,6 +7,7 @@
 //! il rimbalzo ai bordi della zona (`rifletti`). Lo shader fa lo stesso conto con gli stessi numeri, quindi il
 //! buffer delle sfere si riscrive solo quando un tratto cambia (sfera colpita, cambio di direzione), non a ogni frame.
 
+use crate::giro_kovaaks::StatoKovaaks;
 use glam::DVec3;
 
 use crate::camera::{avanti, colpisce_sfera};
@@ -18,6 +19,8 @@ pub const CONTO_MS: f64 = 3000.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Esito {
     Colpo,
+    /// Negli scenari di KovaaK's: a segno, ma il bersaglio non è abbattuto (suona come un colpo, il registro no).
+    Danno,
     Errore,
     Ignorato,
 }
@@ -33,12 +36,17 @@ pub struct Riepilogo {
     pub tempo_medio_ms: Option<f64>,
     /// Negli scenari di tracking: la frazione del giro con il mirino sulla sfera e il tasto premuto.
     pub tracking: Option<f64>,
+    /// Negli scenari di KovaaK's: il punteggio calcolato come in KovaaK's.
+    pub punti: Option<f64>,
 }
 
 impl Riepilogo {
     /// Il punteggio del giro: i colpi, o la percentuale del tracking al decimo, come si mostra (così un record
     /// nuovo non compare mai "pari al record").
     pub fn punteggio(&self) -> f64 {
+        if let Some(p) = self.punti {
+            return (p * 10.0).round() / 10.0;
+        }
         self.tracking.map_or(f64::from(self.colpi), |t| (t * 1000.0).round() / 10.0)
     }
 }
@@ -111,9 +119,12 @@ pub struct Giro {
     /// All'ultimo `avanza` il conto alla rovescia era finito: prima le sfere non si vedono e non si guardano.
     partito: bool,
     /// Un bit per sfera: visibile all'ultimo `avanza` (una sfera colpita lo perde e lo riprende quando ricompare).
-    visibili: u8,
+    visibili: u32,
     /// Quante volte una sfera è comparsa da `inizia`: il suono di comparsa parte quando cambia.
     comparse: u32,
+    /// Negli scenari di KovaaK's: l'istante di comparsa di ogni corpo già contato. Un corpo abbattuto può rinascere
+    /// nello stesso `avanza` senza mai smettere di essere visibile: lo si riconosce da qui.
+    comparsa_contata: [f64; crate::kovaaks::MAX_CORPI],
     /// Cresce a ogni tratto nuovo: chi disegna riscrive il buffer delle sfere solo quando cambia.
     pub versione: u64,
     /// Istante (ms) in cui parte il tempo di gioco; durante il conto alla rovescia è nel futuro. Si sposta in avanti
@@ -135,6 +146,8 @@ pub struct Giro {
     spari: u32,
     spari_a_segno: u32,
     prossimo_sparo: f64,
+    /// Gli scenari a bersagli in metri (`motore = "kovaaks"`): al posto delle sfere.
+    pub k: Option<StatoKovaaks>,
 }
 
 /// Nel tracking, col tasto tenuto giù: un colpo ogni tanti ms (15 al secondo, come una mitraglietta).
@@ -157,6 +170,7 @@ impl Giro {
             partito: false,
             visibili: 0,
             comparse: 0,
+            comparsa_contata: [f64::NAN; crate::kovaaks::MAX_CORPI],
             versione: 0,
             inizio: 0.0,
             inizio_pausa: 0.0,
@@ -169,7 +183,13 @@ impl Giro {
             spari: 0,
             spari_a_segno: 0,
             prossimo_sparo: 0.0,
+            k: regole.kovaaks.map(|k| StatoKovaaks::new(k, regole.stanza, occhio)),
         }
+    }
+
+    /// Millisecondi fra due colpi della raffica: 15 al secondo, o la cadenza dell'arma di KovaaK's.
+    fn intervallo_raffica(&self) -> f64 {
+        self.k.as_ref().map_or(RAFFICA_MS, |k| k.k.arma.intervallo * 1000.0)
     }
 
     pub fn durata_ms(&self) -> f64 {
@@ -187,7 +207,7 @@ impl Giro {
     }
 
     pub fn n_sfere(&self) -> usize {
-        self.regole.sfere
+        if self.k.is_some() { 0 } else { self.regole.sfere }
     }
 
     #[cfg(test)]
@@ -227,10 +247,15 @@ impl Giro {
         self.partito = false;
         self.visibili = 0;
         self.comparse = 0;
+        self.comparsa_contata = [f64::NAN; crate::kovaaks::MAX_CORPI];
         self.tracciato = t;
         self.colpita = self.occhio;
-        for i in 0..self.regole.sfere {
-            self.nuova_sfera(i, 0.0, true);
+        if let Some(k) = &mut self.k {
+            k.inizia(&mut self.caso);
+        } else {
+            for i in 0..self.regole.sfere {
+                self.nuova_sfera(i, 0.0, true);
+            }
         }
         self.avanza(t);
     }
@@ -270,7 +295,8 @@ impl Giro {
 
     /// Va chiamata a ogni frame: dice `true` quando il giro è finito.
     pub fn aggiorna(&mut self, t: f64) -> bool {
-        if self.in_corso && !self.in_pausa && t - self.inizio >= self.regole.durata_ms {
+        let finiti = self.k.as_ref().is_some_and(|k| k.finiti());
+        if self.in_corso && !self.in_pausa && (t - self.inizio >= self.regole.durata_ms || finiti) {
             self.in_corso = false;
             self.finito = true;
         }
@@ -304,6 +330,24 @@ impl Giro {
     /// Porta il moto delle sfere all'istante `t` (cambi di direzione compresi) e ne calcola i centri.
     pub fn avanza(&mut self, t: f64) {
         let tg = self.tempo_di_gioco(t);
+        if let Some(k) = &mut self.k {
+            if k.avanza(tg / 1000.0, &mut self.caso) {
+                self.versione += 1;
+            }
+            self.tg = tg;
+            self.partito = self.in_corso && t >= self.inizio;
+            for i in 0..k.n() {
+                let bit = 1u32 << i;
+                let vis = self.partito && k.visibile(i, tg / 1000.0);
+                let nato = k.bersagli[i].comparsa;
+                if vis && (self.visibili & bit == 0 || nato != self.comparsa_contata[i]) {
+                    self.comparse = self.comparse.wrapping_add(1);
+                    self.comparsa_contata[i] = nato;
+                }
+                self.visibili = if vis { self.visibili | bit } else { self.visibili & !bit };
+            }
+            return;
+        }
         if self.regole.movimento == TipoMovimento::Casuale {
             for i in 0..self.regole.sfere {
                 // Al più qualche cambio per frame; un frame lunghissimo non fa girare il ciclo all'infinito.
@@ -321,7 +365,7 @@ impl Giro {
         self.tg = tg;
         self.partito = self.in_corso && t >= self.inizio;
         for i in 0..self.regole.sfere {
-            let bit = 1u8 << i;
+            let bit = 1u32 << i;
             if self.visibile(i) && self.visibili & bit == 0 {
                 self.comparse = self.comparse.wrapping_add(1);
             }
@@ -349,6 +393,9 @@ impl Giro {
     /// La sfera che il raggio dall'occhio in direzione `d` tocca, con i centri dell'ultimo `avanza`; se ne tocca più
     /// d'una, quella col centro più vicino alla direzione.
     pub fn guarda(&self, d: DVec3) -> Option<usize> {
+        if let Some(k) = &self.k {
+            return if self.partito { k.guarda(d, self.tg / 1000.0) } else { None };
+        }
         let mut scelta = None;
         let mut migliore = f64::NEG_INFINITY;
         for i in 0..self.regole.sfere {
@@ -415,12 +462,22 @@ impl Giro {
             return;
         }
         self.colpo_raffica(tg, d);
-        self.prossimo_sparo = tg + RAFFICA_MS;
+        self.prossimo_sparo = tg + self.intervallo_raffica();
     }
 
     /// Un colpo della raffica al tempo di gioco `tg`. Nel tracking conta solo per i suoni; coi bersagli che hanno
     /// vita toglie un punto alla sfera guardata e la abbatte quando arriva a zero, e un colpo fuori è un errore.
     fn colpo_raffica(&mut self, tg: f64, d: DVec3) {
+        if let Some(k) = &mut self.k {
+            let pallini = k.k.arma.colpi_per_clic;
+            k.colpi(tg / 1000.0, d, &mut self.caso, pallini);
+            self.spari = k.spari;
+            self.spari_a_segno = k.a_segno;
+            self.colpi = k.uccisioni;
+            self.colpita = k.colpito;
+            self.versione += 1;
+            return;
+        }
         self.spari = self.spari.wrapping_add(1);
         let tracking = self.regole.tracking();
         match self.guarda(d) {
@@ -447,7 +504,7 @@ impl Giro {
         self.colpita = self.centri[i];
         self.nuova_sfera(i, tg, false);
         // La sfera nuova è un'altra comparsa, anche se si vede subito.
-        self.visibili &= !(1u8 << i);
+        self.visibili &= !(1u32 << i);
         self.centri[i] = self.centro_a(i, tg);
     }
 
@@ -474,6 +531,32 @@ impl Giro {
         }
         self.avanza(t);
         let tg = self.tempo_di_gioco(t);
+        if self.k.is_some() {
+            // L'arma semi-automatica spara al più una volta ogni `intervallo`: i clic più fitti non contano.
+            if tg < self.prossimo_sparo {
+                return Esito::Ignorato;
+            }
+            self.prossimo_sparo = tg + self.intervallo_raffica();
+        }
+        if let Some(k) = &mut self.k {
+            // Uno sparo: uno o più pallini insieme (un colpo del caricatore); a segno se almeno uno lo è.
+            let uccisioni = k.uccisioni;
+            let esito = match k.colpi(tg / 1000.0, d, &mut self.caso, k.k.arma.colpi_per_clic) {
+                // Per il registro un colpo è un bersaglio abbattuto, come nelle sfere; un colpo a segno che non
+                // abbatte non è né colpo né errore.
+                Some(true) if k.uccisioni > uccisioni => Esito::Colpo,
+                Some(true) => Esito::Danno,
+                Some(false) => Esito::Errore,
+                None => Esito::Ignorato,
+            };
+            self.spari = k.spari;
+            self.spari_a_segno = k.a_segno;
+            self.colpi = k.uccisioni;
+            self.errori = k.spari - k.a_segno;
+            self.colpita = k.colpito;
+            self.versione += 1;
+            return esito;
+        }
         match self.guarda(d) {
             Some(i) => {
                 self.abbatti(i, tg);
@@ -489,28 +572,35 @@ impl Giro {
     /// Il tracking fino all'istante `t`, con il mirino in direzione `d`: il tratto da dove era arrivato conta se il
     /// tasto era giù e, a `t`, il mirino è sulla sfera. Si chiama a ogni evento del tasto e a ogni frame.
     pub fn traccia(&mut self, t: f64, d: DVec3) {
-        if !self.regole.raffica() || !self.in_corso || self.in_pausa {
+        if !(self.regole.raffica() || self.regole.tracking()) || !self.in_corso || self.in_pausa {
             return;
         }
         let da = self.tracciato.max(self.inizio);
         let a = t.min(self.inizio + self.regole.durata_ms);
-        if self.regole.tracking() && self.premuto && a > da {
+        // Negli scenari di KovaaK's con l'arma semi-automatica il tempo sul bersaglio conta senza tenere premuto
+        // (non c'è raffica da tenere).
+        let conta = self.premuto || (self.k.is_some() && !self.regole.raffica());
+        if self.regole.tracking() && conta && a > da {
             self.avanza(a);
             if self.guarda(d).is_some() {
                 self.sul_bersaglio_ms += a - da;
+                if let Some(k) = &mut self.k {
+                    k.sul_bersaglio = self.sul_bersaglio_ms / 1000.0;
+                }
             }
         }
         // La raffica: i colpi scaduti fino a `t`, con la visuale di adesso. Dopo un buco lungo (un frame bloccato)
         // si riparte da adesso, senza una scarica di colpi arretrati.
-        if self.premuto && self.in_gioco(t) {
+        if self.premuto && self.regole.raffica() && self.in_gioco(t) {
             let tg = self.tempo_di_gioco(t);
-            if tg - self.prossimo_sparo > 4.0 * RAFFICA_MS {
+            let passo = self.intervallo_raffica();
+            if tg - self.prossimo_sparo > 4.0 * passo.max(RAFFICA_MS) {
                 self.prossimo_sparo = tg;
             }
             self.avanza(t);
             while self.prossimo_sparo <= tg {
                 self.colpo_raffica(tg, d);
-                self.prossimo_sparo += RAFFICA_MS;
+                self.prossimo_sparo += passo;
             }
         }
         self.tracciato = self.tracciato.max(t);
@@ -519,6 +609,10 @@ impl Giro {
     /// Punteggio e precisione dal vivo, in interi per il disegno: i colpi e la precisione in percento (senza clic,
     /// `None`); nel tracking la percentuale del tempo giocato finora con il mirino sulla sfera, e niente precisione.
     pub fn dal_vivo(&self, t: f64) -> (u32, Option<u32>) {
+        if let Some(k) = &self.k {
+            let p = k.punteggio().max(0.0).round() as u32;
+            return (p, k.precisione().map(|p| (p * 100.0).round() as u32));
+        }
         if self.regole.tracking() {
             let giocato = self.tempo_di_gioco(t);
             let p = if giocato > 0.0 { (self.sul_bersaglio_ms / giocato).clamp(0.0, 1.0) } else { 0.0 };
@@ -538,6 +632,16 @@ impl Giro {
     }
 
     pub fn riepilogo(&self) -> Riepilogo {
+        if let Some(k) = &self.k {
+            return Riepilogo {
+                colpi: k.uccisioni,
+                errori: k.spari - k.a_segno,
+                precisione: k.precisione(),
+                tempo_medio_ms: None,
+                tracking: None,
+                punti: Some(k.punteggio()),
+            };
+        }
         let tracking = self.regole.tracking();
         Riepilogo {
             colpi: self.colpi,
@@ -545,6 +649,7 @@ impl Giro {
             precisione: if tracking { None } else { self.precisione() },
             tempo_medio_ms: (self.colpi > 0).then(|| self.somma_tempi / f64::from(self.colpi)),
             tracking: tracking.then(|| (self.sul_bersaglio_ms / self.regole.durata_ms).clamp(0.0, 1.0)),
+            punti: None,
         }
     }
 
@@ -676,6 +781,113 @@ pub mod test {
 
     fn lontano(g: &Giro) -> DVec3 {
         -mira(g)
+    }
+
+    fn giro_kovaaks(cambi: &[(&str, &str)]) -> (Giro, DVec3) {
+        let mut testo = include_str!("../scenari/prove/kovaaks-smoothbot.toml").replace("\r\n", "\n");
+        for (da, a) in cambi {
+            assert!(testo.contains(da), "{da}");
+            testo = testo.replace(da, a);
+        }
+        let s = crate::scenari::leggi(&testo).unwrap();
+        let occhio = s.regole.stanza.occhio_mondo();
+        let mut g = Giro::new(occhio, Caso::new(9), s.regole);
+        g.inizia(0.0);
+        (g, occhio)
+    }
+
+    fn mira_corpo(g: &Giro, occhio: DVec3, t: f64) -> DVec3 {
+        let k = g.k.as_ref().unwrap();
+        let piedi = k.bersagli[0].corpo.posizione(k.tempo(g.tempo_di_gioco(t) / 1000.0));
+        (piedi + DVec3::Y * 0.8 - occhio).normalize()
+    }
+
+    #[test]
+    fn l_arma_semi_automatica_rispetta_la_cadenza() {
+        let (mut g, occhio) = giro_kovaaks(&[(
+            "intervallo_s = 0.046\nautomatica = true",
+            "intervallo_s = 0.5\nautomatica = false",
+        )]);
+        let t0 = g.inizio + 100.0;
+        assert_eq!(g.clic(t0, mira_corpo(&g, occhio, t0)), Esito::Danno);
+        assert_eq!(g.clic(t0 + 100.0, mira_corpo(&g, occhio, t0 + 100.0)), Esito::Ignorato);
+        assert_eq!(g.clic(t0 + 600.0, mira_corpo(&g, occhio, t0 + 600.0)), Esito::Danno);
+        assert_eq!(g.spari(), (2, 2));
+    }
+
+    #[test]
+    fn coi_punti_al_secondo_e_l_arma_semi_automatica_conta_il_tempo_sul_bersaglio() {
+        let (mut g, occhio) = giro_kovaaks(&[(
+            "automatica = true\n\n[punti]\nper_danno = 1.0",
+            "automatica = false\n\n[punti]\nper_secondo = 1.0",
+        )]);
+        let t0 = g.inizio;
+        let mut t = t0;
+        while t < t0 + 2000.0 {
+            t += 1.0;
+            g.avanza(t);
+            g.traccia(t, mira_corpo(&g, occhio, t));
+        }
+        // Senza tenere premuto: due secondi sul bersaglio, due punti.
+        let p = g.riepilogo().punti.unwrap();
+        assert!((p - 2.0).abs() < 0.05, "{p}");
+    }
+
+    #[test]
+    fn un_bersaglio_che_rinasce_subito_e_una_comparsa_nuova() {
+        let (mut g, occhio) = giro_kovaaks(&[
+            ("vita = 300.0", "vita = 1.0"),
+            ("automatica = true", "automatica = false"),
+            ("[giro]\ninvincibili = true", "[giro]"),
+        ]);
+        let g = &mut g;
+        let t0 = g.inizio + 100.0;
+        g.avanza(t0);
+        let prima = g.comparse();
+        assert_eq!(g.clic(t0, mira_corpo(g, occhio, t0)), Esito::Colpo);
+        g.avanza(t0 + 1.0);
+        assert_eq!(g.comparse(), prima + 1);
+        // Senza altre uccisioni il conto resta quello.
+        g.avanza(t0 + 50.0);
+        assert_eq!(g.comparse(), prima + 1);
+    }
+
+    #[test]
+    fn un_giro_kovaaks_si_gioca_col_tasto_tenuto_giu() {
+        let s = crate::scenari::leggi(include_str!("../scenari/prove/kovaaks-smoothbot.toml")).unwrap();
+        let occhio = s.regole.stanza.occhio_mondo();
+        let mut g = Giro::new(occhio, Caso::new(9), s.regole);
+        assert_eq!(g.n_sfere(), 0);
+        assert!(g.regole.raffica() && g.regole.tracking());
+        g.inizia(0.0);
+        let mira = |g: &Giro, t: f64| {
+            let k = g.k.as_ref().unwrap();
+            let b = &k.bersagli[0];
+            let piedi = b.corpo.posizione(k.tempo(g.tempo_di_gioco(t) / 1000.0));
+            (piedi + DVec3::Y * 0.8 - occhio).normalize()
+        };
+        // Il tasto durante il conto lo salta e (tracking) resta giù.
+        let t0 = 500.0;
+        assert_eq!(g.tasto(t0, true, mira(&g, t0)), Esito::Ignorato);
+        let mut t = t0;
+        while t < t0 + 10_000.0 {
+            t += 1.0;
+            g.avanza(t);
+            g.traccia(t, mira(&g, t));
+        }
+        let (spari, a_segno) = g.spari();
+        // 10 s a un colpo ogni 46 ms: circa 217 colpi, tutti a segno.
+        assert!((210..=220).contains(&spari), "{spari}");
+        assert_eq!(spari, a_segno);
+        let r = g.riepilogo();
+        let p = r.punti.unwrap();
+        // 9 di danno a colpo, per_danno 1: il punteggio è il danno.
+        assert!((p - 9.0 * f64::from(a_segno)).abs() < 1e-6, "{p}");
+        assert_eq!(r.precisione, Some(1.0));
+        assert_eq!(g.dal_vivo(t).0, p.round() as u32);
+        // Finisce a 60 s.
+        assert!(!g.aggiorna(t));
+        assert!(g.aggiorna(t0 + 60_001.0));
     }
 
     #[test]
@@ -1053,6 +1265,7 @@ pub mod test {
             precisione: None,
             tempo_medio_ms: None,
             tracking: Some(t),
+            punti: None,
         };
         assert_eq!(r(0.70004).punteggio(), 70.0);
         assert_eq!(r(0.70051).punteggio(), 70.1);

@@ -719,10 +719,10 @@ impl Grafica {
         }
     }
 
-    /// Un numero intero (al massimo 3 cifre, senza zeri davanti) da `x` verso destra, con le cifre alte `h` pixel
+    /// Un numero intero (al massimo `cifre::MAX_CIFRE` cifre, senza zeri davanti) da `x` verso destra, con le cifre alte `h` pixel
     /// a partire da `y`; dice dove finisce.
     fn numero(&mut self, n: u32, x: f32, y: f32, h: f32, colore: [f32; 4]) -> f32 {
-        let mut c = [0usize; 3];
+        let mut c = [0usize; cifre::MAX_CIFRE];
         let quante = cifre::cifre_di(n, &mut c);
         let mut x = x;
         for &i in &c[..quante] {

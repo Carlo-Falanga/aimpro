@@ -715,7 +715,7 @@ impl App {
             if c.giu {
                 // I suoni: un contatore atomico per il thread audio, niente attese.
                 match esito {
-                    Esito::Colpo => {
+                    Esito::Colpo | Esito::Danno => {
                         self.suoni.suona(Suono::Sparo);
                         self.suoni.suona(Suono::Colpo);
                     }
@@ -1309,6 +1309,7 @@ mod test {
             precisione: None,
             tempo_medio_ms: None,
             tracking: None,
+            punti: None,
         });
         for stato in [Stato::Pausa, riepilogo] {
             assert!(!pulsanti_pronti(stato, Some(e), e), "{stato:?}");
