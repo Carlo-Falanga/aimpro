@@ -24,6 +24,15 @@ struct Sfera {
     altro: vec4<f32>,
 };
 
+// Un corpo degli scenari di KovaaK's (`grafica::CorpoGpu`).
+struct Corpo {
+    a: vec4<f32>,
+    b: vec4<f32>,
+    c: vec4<f32>,
+    d: vec4<f32>,
+    e: vec4<f32>,
+};
+
 // Quello che nel giro cambia di rado (l'occhio, i colori dei bersagli, il tema della stanza, la zona dei rimbalzi e
 // i tratti delle sfere) sta in un buffer, riscritto solo quando cambia: a una sfera colpita o a un cambio di
 // direzione, non a ogni frame.
@@ -40,6 +49,8 @@ struct Uniformi {
     zona: vec4<f32>,
     // le sfere in campo
     sfere: array<Sfera, 8>,
+    // i corpi in campo (scenari di KovaaK's)
+    corpi: array<Corpo, 16>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniformi;
@@ -201,6 +212,209 @@ fn fs_sfera(i: UscitaSfera) -> @location(0) vec4<f32> {
     // Il riflesso sul bordo: lo stesso colore schiarito (con l'arancione di base è quello di prima).
     let col = colore * (0.38 + 0.62 * diffusa) + mix(colore, vec3<f32>(1.0), 0.6) * bordo * 0.35;
     return vec4<f32>(col * alfa, alfa);
+}
+
+// ---------------------------------------------------------------- corpi (scenari di KovaaK's)
+
+// I piedi del corpo al tempo dei bersagli `tb`: la stessa formula di `bersagli::Tratto::posizione`.
+fn piedi(c: Corpo, tb: f32) -> vec3<f32> {
+    let dt = max(tb - c.a.x, 0.0);
+    let v0 = c.b.xz;
+    let voluta = c.c.xy;
+    let dv = voluta - v0;
+    let l = length(dv);
+    var a = vec2<f32>(0.0);
+    var ta = 0.0;
+    if (l > 1e-6 && c.b.w > 0.0) {
+        a = dv / l * c.b.w;
+        ta = l / c.b.w;
+    }
+    var o: vec2<f32>;
+    if (dt < ta) {
+        o = v0 * dt + 0.5 * a * dt * dt;
+    } else {
+        o = v0 * ta + 0.5 * a * ta * ta + voluta * (dt - ta);
+    }
+    let y = c.a.z + c.b.y * dt - 0.5 * c.c.z * dt * dt;
+    return vec3<f32>(c.a.y + o.x, y, c.a.w + o.y);
+}
+
+struct UscitaCorpo {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) mondo: vec3<f32>,
+    @location(1) @interpolate(flat) piedi: vec3<f32>,
+    @location(2) @interpolate(flat) indice: u32,
+};
+
+@vertex
+fn vs_corpo(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> UscitaCorpo {
+    // Un quadrato rivolto alla camera che contiene il corpo e la testa.
+    var angoli = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+    );
+    let c = u.corpi[i];
+    let p = piedi(c, f.tempo.x * c.e.y);
+    let cima = max(c.d.y, c.e.x + c.d.w);
+    let centro = p + vec3<f32>(0.0, cima * 0.5, 0.0);
+    // Metà della diagonale del volume che contiene il corpo: basta da qualunque lato lo si guardi.
+    let mezzo = length(vec3<f32>(c.d.z, cima * 0.5, c.d.z)) * 1.05 + c.d.w;
+    let a = angoli[v];
+    let q = centro + (f.destra.xyz * a.x + f.su.xyz * a.y) * mezzo;
+    var o: UscitaCorpo;
+    o.pos = f.vp * vec4<f32>(q, 1.0);
+    if (f.tempo.x < c.c.w) {
+        // Non ancora comparso, o non più in campo: fuori dal volume visibile.
+        o.pos = vec4<f32>(0.0, 0.0, -1.0, 1.0);
+    }
+    o.mondo = q;
+    o.piedi = p;
+    o.indice = i;
+    return o;
+}
+
+// Il raggio `o + t d` contro la sfera di raggio r nell'origine: t d'ingresso, o -1.
+fn tocca_sfera(o: vec3<f32>, d: vec3<f32>, r: f32) -> f32 {
+    let a = dot(d, d);
+    let b = dot(o, d);
+    let c = dot(o, o) - r * r;
+    let disc = b * b - a * c;
+    if (disc < 0.0) {
+        return -1.0;
+    }
+    let s = sqrt(disc);
+    if ((-b + s) / a < 0.0) {
+        return -1.0;
+    }
+    return max((-b - s) / a, 0.0);
+}
+
+// Cilindro verticale di raggio r e metà altezza h nell'origine; `n` riceve la normale.
+fn tocca_cilindro(o: vec3<f32>, d: vec3<f32>, r: f32, h: f32, n: ptr<function, vec3<f32>>) -> f32 {
+    let a = d.x * d.x + d.z * d.z;
+    let b = o.x * d.x + o.z * d.z;
+    let c = o.x * o.x + o.z * o.z - r * r;
+    var lo = -1e9;
+    var hi = 1e9;
+    var nl = vec3<f32>(0.0);
+    if (a > 1e-9) {
+        let disc = b * b - a * c;
+        if (disc < 0.0) {
+            return -1.0;
+        }
+        let s = sqrt(disc);
+        lo = (-b - s) / a;
+        hi = (-b + s) / a;
+        let p = o + d * lo;
+        nl = normalize(vec3<f32>(p.x, 0.0, p.z));
+    } else if (c > 0.0) {
+        return -1.0;
+    }
+    if (abs(d.y) > 1e-9) {
+        let t1 = (-h - o.y) / d.y;
+        let t2 = (h - o.y) / d.y;
+        let tmin = min(t1, t2);
+        if (tmin > lo) {
+            lo = tmin;
+            nl = vec3<f32>(0.0, -sign(d.y), 0.0);
+        }
+        hi = min(hi, max(t1, t2));
+    } else if (abs(o.y) > h) {
+        return -1.0;
+    }
+    if (lo > hi || hi < 0.0) {
+        return -1.0;
+    }
+    *n = nl;
+    return max(lo, 0.0);
+}
+
+// Scatola di metà lati m nell'origine; `n` riceve la normale.
+fn tocca_scatola(o: vec3<f32>, d: vec3<f32>, m: vec3<f32>, n: ptr<function, vec3<f32>>) -> f32 {
+    let inv = 1.0 / d;
+    let t1 = (-m - o) * inv;
+    let t2 = (m - o) * inv;
+    let tmin = min(t1, t2);
+    let tmax = max(t1, t2);
+    let lo = max(max(tmin.x, tmin.y), tmin.z);
+    let hi = min(min(tmax.x, tmax.y), tmax.z);
+    if (lo > hi || hi < 0.0) {
+        return -1.0;
+    }
+    if (lo == tmin.x) {
+        *n = vec3<f32>(-sign(d.x), 0.0, 0.0);
+    } else if (lo == tmin.y) {
+        *n = vec3<f32>(0.0, -sign(d.y), 0.0);
+    } else {
+        *n = vec3<f32>(0.0, 0.0, -sign(d.z));
+    }
+    return max(lo, 0.0);
+}
+
+// Dove il raggio dall'occhio in direzione `rd` entra nel corpo `c` coi piedi in `piedi` (corpo e testa); -1 se
+// non lo tocca. `n` riceve la normale.
+fn tocca_corpo(c: Corpo, piedi: vec3<f32>, rd: vec3<f32>, n: ptr<function, vec3<f32>>) -> f32 {
+    let altezza = c.d.y;
+    let r = c.d.z;
+    let centro = piedi + vec3<f32>(0.0, altezza * 0.5, 0.0);
+    let o = u.occhio.xyz - centro;
+    var t = -1.0;
+    if (c.d.x < 0.5) {
+        // Ellissoide: schiacciato sull'asse y diventa una sfera di raggio r.
+        let k = vec3<f32>(1.0, r / max(altezza * 0.5, 1e-6), 1.0);
+        t = tocca_sfera(o * k, rd * k, r);
+        if (t >= 0.0) {
+            *n = normalize((o + rd * t) * k * k);
+        }
+    } else if (c.d.x < 1.5) {
+        t = tocca_cilindro(o, rd, r, altezza * 0.5, n);
+    } else {
+        t = tocca_scatola(o, rd, vec3<f32>(r, altezza * 0.5, r), n);
+    }
+    if (c.d.w > 0.0) {
+        let ot = u.occhio.xyz - (piedi + vec3<f32>(0.0, c.e.x, 0.0));
+        let th = tocca_sfera(ot, rd, c.d.w);
+        if (th >= 0.0 && (t < 0.0 || th < t)) {
+            t = th;
+            *n = normalize(ot + rd * th);
+        }
+    }
+    return t;
+}
+
+@fragment
+fn fs_corpo(i: UscitaCorpo) -> @location(0) vec4<f32> {
+    let c = u.corpi[i.indice];
+    let rd = normalize(i.mondo - u.occhio.xyz);
+    var n = vec3<f32>(0.0, 1.0, 0.0);
+    let t = tocca_corpo(c, i.piedi, rd, &n);
+    if (t < 0.0) {
+        discard;
+    }
+    // Senza buffer di profondità i corpi si disegnano in ordine di indice: un pixel coperto da un corpo più vicino
+    // lungo lo stesso raggio non si disegna (come per i colpi, che vanno al più vicino). Gli slot vuoti hanno
+    // raggio 0.
+    for (var j = 0u; j < 16u; j = j + 1u) {
+        let altro = u.corpi[j];
+        if (j == i.indice || altro.d.z <= 0.0 || f.tempo.x < altro.c.w) {
+            continue;
+        }
+        var na = vec3<f32>(0.0);
+        let ta = tocca_corpo(altro, piedi(altro, f.tempo.x * altro.e.y), rd, &na);
+        if (ta >= 0.0 && ta < t - 1e-4) {
+            discard;
+        }
+    }
+    var stato = 0.0;
+    if (f32(i.indice) == f.tempo.y) {
+        stato = 1.0 + f.tempo.z;
+    }
+    let luce = normalize(vec3<f32>(0.35, 0.8, 0.45));
+    let diffusa = max(dot(n, luce), 0.0);
+    let bordo = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+    let colore = colore_bersaglio(stato);
+    let col = colore * (0.38 + 0.62 * diffusa) + mix(colore, vec3<f32>(1.0), 0.6) * bordo * 0.35;
+    return vec4<f32>(col, 1.0);
 }
 
 // ---------------------------------------------------------------- rettangoli (mirino e tempo)

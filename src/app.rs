@@ -28,7 +28,7 @@ use crate::banco::Banco;
 use crate::camera;
 use crate::config::{self, Config};
 use crate::giro::{Caso, Esito, Giro, Riepilogo};
-use crate::grafica::{Grafica, MAX_SFERE, Scena, SferaGpu, Sfere, StratoEgui};
+use crate::grafica::{CorpoGpu, Grafica, MAX_CORPI, MAX_SFERE, Scena, SferaGpu, Sfere, StratoEgui};
 use crate::home::{self, Home, InfoHome, Pagina};
 use crate::ingresso::{Clic, Ingresso};
 use crate::interfaccia::{self, Azione, InfoMenu};
@@ -614,6 +614,34 @@ impl App {
                 ],
             };
         }
+        // I corpi degli scenari di KovaaK's: il tratto in corso e la forma di ognuno.
+        let mut corpi = [CorpoGpu::default(); MAX_CORPI];
+        let mut n_corpi = 0;
+        if let Some(k) = &g.k {
+            n_corpi = k.n() as u32;
+            for (i, c) in corpi.iter_mut().enumerate().take(k.n()) {
+                let b = &k.bersagli[i];
+                let tr = b.corpo.tratto;
+                let s = k.k.profili[b.profilo].sagoma;
+                let forma = match s.forma {
+                    crate::bersagli::Forma::Ellissoide => 0.0,
+                    crate::bersagli::Forma::Cilindro => 1.0,
+                    crate::bersagli::Forma::Scatola => 2.0,
+                };
+                *c = CorpoGpu {
+                    a: [tr.t0 as f32, tr.p0.x as f32, tr.p0.y as f32, tr.p0.z as f32],
+                    b: [tr.v0.x as f32, tr.v0.y as f32, tr.v0.z as f32, tr.acc as f32],
+                    c: [
+                        tr.voluta.x as f32,
+                        tr.voluta.y as f32,
+                        tr.g as f32,
+                        if b.attivo { b.comparsa as f32 } else { 1.0e9 },
+                    ],
+                    d: [forma, s.altezza as f32, s.raggio as f32, s.testa as f32],
+                    e: [s.testa_su as f32, k.k.tempo as f32, 0.0, 0.0],
+                };
+            }
+        }
         Sfere {
             dati,
             n: n as u32,
@@ -626,6 +654,8 @@ impl App {
             tempo_s: (g.tempo_di_gioco(tempo_ms) / 1000.0) as f32,
             guardata: g.guarda(avanti).map(|i| i as u32),
             sparando: g.sparando(),
+            corpi,
+            n_corpi,
         }
     }
 
