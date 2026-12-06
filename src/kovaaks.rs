@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::bersagli::{Forma, Moto, Sagoma, Schivata};
 
 /// Profili di corpo diversi in uno scenario.
-pub const MAX_PROFILI: usize = 4;
+pub const MAX_PROFILI: usize = 8;
 /// Corpi in campo insieme.
 pub const MAX_CORPI: usize = 16;
 /// Punti di comparsa tenuti come lista (oltre, il convertitore tiene il rettangolo che li contiene).
