@@ -404,6 +404,131 @@ enum Evento {
     PareteZ,
 }
 
+/// La forma del corpo (`MainBBType`), con i piedi nell'origine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Forma {
+    /// Ellissoide di rivoluzione: raggio in orizzontale, metà altezza in verticale.
+    Ellissoide,
+    /// Cilindro verticale con le basi piatte.
+    Cilindro,
+    /// Scatola allineata agli assi, larga due raggi.
+    Scatola,
+}
+
+/// Il corpo che si colpisce, in metri.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sagoma {
+    pub forma: Forma,
+    pub altezza: f64,
+    pub raggio: f64,
+    /// La testa: una sfera di questo raggio col centro `testa_su` sopra i piedi (0 = niente testa).
+    pub testa: f64,
+    pub testa_su: f64,
+}
+
+/// Dove un raggio colpisce un corpo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Colpo {
+    /// Distanza lungo il raggio.
+    pub t: f64,
+    pub testa: bool,
+}
+
+impl Sagoma {
+    /// Il raggio da `o` lungo `d` (unitario) contro il corpo coi piedi in `piedi`, allargato di `margine` (il
+    /// `HitscanRadius` dell'arma).
+    pub fn colpo(&self, piedi: DVec3, o: DVec3, d: DVec3, margine: f64) -> Option<Colpo> {
+        let r = self.raggio + margine;
+        let meta = self.altezza / 2.0 + margine;
+        let c = piedi + DVec3::Y * (self.altezza / 2.0);
+        let corpo = match self.forma {
+            Forma::Ellissoide => {
+                // Si schiaccia l'asse y così l'ellissoide diventa una sfera di raggio r.
+                let k = r / meta.max(1e-9);
+                let s = DVec3::new(1.0, k, 1.0);
+                let (os, ds) = ((o - c) * s, d * s);
+                sfera(os, ds, r)
+            }
+            Forma::Cilindro => cilindro(o - c, d, r, meta),
+            Forma::Scatola => scatola(o - c, d, DVec3::new(r, meta, r)),
+        };
+        let testa = if self.testa > 0.0 {
+            sfera(o - (piedi + DVec3::Y * self.testa_su), d, self.testa + margine)
+        } else {
+            None
+        };
+        match (corpo, testa) {
+            (Some(a), Some(b)) if b < a => Some(Colpo { t: b, testa: true }),
+            (Some(a), _) => Some(Colpo { t: a, testa: false }),
+            (None, Some(b)) => Some(Colpo { t: b, testa: true }),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Il primo punto davanti all'origine in cui `o + t d` entra nella sfera di raggio `r` centrata nell'origine (con `d`
+/// anche non unitario: `t` è in unità di `d`).
+fn sfera(o: DVec3, d: DVec3, r: f64) -> Option<f64> {
+    let a = d.length_squared();
+    let b = o.dot(d);
+    let c = o.length_squared() - r * r;
+    let disc = b * b - a * c;
+    if disc < 0.0 {
+        return None;
+    }
+    let s = disc.sqrt();
+    let t0 = (-b - s) / a;
+    let t1 = (-b + s) / a;
+    if t1 < 0.0 { None } else { Some(t0.max(0.0)) }
+}
+
+/// Cilindro verticale di raggio `r` e metà altezza `h` centrato nell'origine.
+fn cilindro(o: DVec3, d: DVec3, r: f64, h: f64) -> Option<f64> {
+    // L'intervallo di t dentro il cilindro infinito, intersecato con quello fra le due basi.
+    let (a, b, c) = (d.x * d.x + d.z * d.z, o.x * d.x + o.z * d.z, o.x * o.x + o.z * o.z - r * r);
+    let (mut lo, mut hi) = if a < 1e-12 {
+        if c > 0.0 {
+            return None;
+        }
+        (f64::NEG_INFINITY, f64::INFINITY)
+    } else {
+        let disc = b * b - a * c;
+        if disc < 0.0 {
+            return None;
+        }
+        let s = disc.sqrt();
+        ((-b - s) / a, (-b + s) / a)
+    };
+    if d.y.abs() < 1e-12 {
+        if o.y.abs() > h {
+            return None;
+        }
+    } else {
+        let (t1, t2) = ((-h - o.y) / d.y, (h - o.y) / d.y);
+        lo = lo.max(t1.min(t2));
+        hi = hi.min(t1.max(t2));
+    }
+    if lo > hi || hi < 0.0 { None } else { Some(lo.max(0.0)) }
+}
+
+/// Scatola di metà lati `m` centrata nell'origine.
+fn scatola(o: DVec3, d: DVec3, m: DVec3) -> Option<f64> {
+    let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+    for i in 0..3 {
+        if d[i].abs() < 1e-12 {
+            if o[i].abs() > m[i] {
+                return None;
+            }
+        } else {
+            let (t1, t2) = ((-m[i] - o[i]) / d[i], (m[i] - o[i]) / d[i]);
+            lo = lo.max(t1.min(t2));
+            hi = hi.min(t1.max(t2));
+        }
+    }
+    if lo > hi || hi < 0.0 { None } else { Some(lo.max(0.0)) }
+}
+
 /// Un numero a caso fra `a` e `b`.
 fn fra(caso: &mut Caso, a: f64, b: f64) -> f64 {
     a + (b - a).max(0.0) * caso.prossimo()
@@ -476,6 +601,39 @@ mod test {
             g: 0.0,
         };
         assert_eq!(tr.uscita(0, -1.0, 1.0), Some(1.0));
+    }
+
+    #[test]
+    fn i_colpi_sulle_forme() {
+        let o = DVec3::new(0.0, 1.0, 0.0);
+        let piedi = DVec3::new(0.0, 0.0, -10.0);
+        let avanti = DVec3::new(0.0, 0.0, -1.0);
+        for forma in [Forma::Ellissoide, Forma::Cilindro, Forma::Scatola] {
+            let s = Sagoma { forma, altezza: 2.0, raggio: 0.5, testa: 0.0, testa_su: 0.0 };
+            // Al centro: entra a 10 - 0,5 m.
+            let c = s.colpo(piedi, o, avanti, 0.0).unwrap();
+            assert!((c.t - 9.5).abs() < 1e-9, "{forma:?} {}", c.t);
+            assert!(!c.testa);
+            // Di lato, appena fuori: niente; col margine dell'arma sì.
+            let d = (DVec3::new(0.55, 1.0, -10.0) - o).normalize();
+            assert!(s.colpo(piedi, o, d, 0.0).is_none(), "{forma:?}");
+            assert!(s.colpo(piedi, o, d, 0.1).is_some(), "{forma:?}");
+            // Sopra la testa del corpo (a 2,1 m): niente.
+            let su = (DVec3::new(0.0, 2.1, -10.0) - o).normalize();
+            assert!(s.colpo(piedi, o, su, 0.0).is_none(), "{forma:?}");
+        }
+        // Il cilindro ha gli spigoli, l'ellissoide no: vicino all'angolo in alto solo il cilindro (e la scatola).
+        let angolo = (DVec3::new(0.45, 1.9, -10.0) - o).normalize();
+        let cil = Sagoma { forma: Forma::Cilindro, altezza: 2.0, raggio: 0.5, testa: 0.0, testa_su: 0.0 };
+        let ell = Sagoma { forma: Forma::Ellissoide, ..cil };
+        assert!(cil.colpo(piedi, o, angolo, 0.0).is_some());
+        assert!(ell.colpo(piedi, o, angolo, 0.0).is_none());
+        // La testa sopra il corpo.
+        let con_testa = Sagoma { testa: 0.25, testa_su: 2.2, ..cil };
+        let alla_testa = (DVec3::new(0.0, 2.3, -10.0) - o).normalize();
+        assert!(con_testa.colpo(piedi, o, alla_testa, 0.0).unwrap().testa);
+        // Dietro le spalle non si colpisce.
+        assert!(cil.colpo(piedi, o, -avanti, 0.0).is_none());
     }
 
     #[test]
