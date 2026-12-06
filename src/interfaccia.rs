@@ -6,7 +6,7 @@
 use egui::{Align2, Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 
 use crate::aggiornamento::Stato as StatoAggiornamento;
-use crate::config::{Config, LIMITI_DPI, LIMITI_FOV, LIMITI_FPS, LIMITI_MOLTIPLICATORE_Y};
+use crate::config::{Config, LIMITI_DPI, LIMITI_DURATA, LIMITI_FOV, LIMITI_FPS, LIMITI_MOLTIPLICATORE_Y};
 use crate::giro::Riepilogo;
 use crate::scenari::{Parametri, Scenario};
 use crate::sensibilita::{
@@ -145,15 +145,41 @@ pub struct InfoMenu<'a> {
     pub avvisi_scenari: &'a [String],
 }
 
-/// Un punteggio come si legge: i colpi, o la percentuale del tracking.
-pub fn valore(punteggio: f64, tracking: bool) -> String {
-    if tracking { format!("{punteggio:.1}%") } else { format!("{punteggio:.0} colpi") }
+/// Come si legge un punteggio: i colpi, la percentuale del tracking, o i punti degli scenari di KovaaK's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Formato {
+    Colpi,
+    Percento,
+    Punti,
 }
 
-/// La riga sotto la scelta dello scenario: cosa si fa e come si conta.
-pub fn spiegazione(s: &Scenario) -> String {
-    let secondi = s.regole.durata_ms / 1000.0;
-    let conto = if s.regole.tracking() {
+impl Formato {
+    pub fn di(r: &crate::scenari::Regole) -> Formato {
+        if r.kovaaks.is_some() { Formato::Punti } else { r.tracking().into() }
+    }
+}
+
+impl From<bool> for Formato {
+    /// `true` = tracking.
+    fn from(tracking: bool) -> Formato {
+        if tracking { Formato::Percento } else { Formato::Colpi }
+    }
+}
+
+/// Un punteggio come si legge: i colpi, la percentuale del tracking o i punti al decimo.
+pub fn valore(punteggio: f64, formato: impl Into<Formato>) -> String {
+    match formato.into() {
+        Formato::Percento => format!("{punteggio:.1}%"),
+        Formato::Colpi => format!("{punteggio:.0} colpi"),
+        Formato::Punti => format!("{punteggio:.1} punti"),
+    }
+}
+
+/// La riga sotto la scelta dello scenario: cosa si fa e come si conta; `secondi` è la durata delle impostazioni.
+pub fn spiegazione(s: &Scenario, secondi: f64) -> String {
+    let conto = if s.regole.kovaaks.is_some() {
+        "punti come in KovaaK's"
+    } else if s.regole.tracking() {
         "conta il tempo con il mirino sulla sfera e il tasto sinistro premuto"
     } else if s.regole.vita > 1 {
         "tieni premuto per sparare a raffica; conta le sfere abbattute"
@@ -478,6 +504,19 @@ pub fn righe_sensibilita(ui: &mut Ui, c: &mut Config, complete: bool) -> bool {
     cambiato |=
         ui.add(egui::DragValue::new(&mut c.dpi).range(LIMITI_DPI.0..=LIMITI_DPI.1).speed(10.0)).changed();
     ui.end_row();
+
+    ui.label("Durata di ogni giro");
+    cambiato |= ui
+        .add(
+            egui::DragValue::new(&mut c.durata_s)
+                .range(LIMITI_DURATA.0..=LIMITI_DURATA.1)
+                .speed(1.0)
+                .fixed_decimals(0)
+                .suffix(" s"),
+        )
+        .on_hover_text("Per tutti gli scenari. I record si confrontano solo fra giri della stessa durata.")
+        .changed();
+    ui.end_row();
     cambiato
 }
 
@@ -636,7 +675,8 @@ pub fn pausa(ui: &mut Ui, secondi: u32, attesa: std::time::Duration) -> Azione {
 }
 
 /// Il confronto col record come si legge nel riepilogo: il record di prima, la differenza, e se è un record nuovo.
-pub fn testo_confronto(c: &Confronto, tracking: bool) -> (String, String, bool) {
+pub fn testo_confronto(c: &Confronto, formato: impl Into<Formato>) -> (String, String, bool) {
+    let tracking = formato.into();
     let record = match c.record_prima {
         Some(r) => valore(r, tracking),
         None => "nessuno prima di questo giro".to_string(),
@@ -674,7 +714,7 @@ fn percento(v: f64) -> String {
 pub fn riepilogo(ui: &mut Ui, r: &Riepilogo, info: &InfoRiepilogo) -> Azione {
     scheda(ui, "riepilogo", |ui| {
         let mut azione = Azione::Nessuna;
-        let tracking = r.tracking.is_some();
+        let tracking = if r.punti.is_some() { Formato::Punti } else { r.tracking.is_some().into() };
         ui.label(RichText::new("Fine del giro").size(22.0).strong());
         ui.label(RichText::new(&info.scenario.nome).color(TENUE));
         if let Some(c) = info.confronto.filter(|c| c.nuovo_record()) {
@@ -898,10 +938,11 @@ mod test {
     fn la_spiegazione_dice_durata_e_conto() {
         let s = crate::scenari::di_aimpro();
         let id = |id: &str| s.iter().find(|x| x.id == id).unwrap();
-        assert!(spiegazione(id("tile-frenzy")).contains("30 secondi, conta i colpi"));
-        assert!(spiegazione(&s[0]).contains("30 secondi, conta i colpi"));
-        assert!(spiegazione(id("smoothbot")).contains("tasto sinistro premuto"));
-        assert!(spiegazione(id("voxtargetswitch")).contains("raffica"));
+        assert!(spiegazione(id("tile-frenzy"), 30.0).contains("30 secondi, conta i colpi"));
+        assert!(spiegazione(&s[0], 60.0).contains("60 secondi, conta i colpi"));
+        assert!(spiegazione(id("smoothbot"), 60.0).contains("tasto sinistro premuto"));
+        assert!(spiegazione(id("voxtargetswitch"), 60.0).contains("raffica"));
+        assert_eq!(valore(742.46, Formato::Punti), "742.5 punti");
     }
 
     #[test]

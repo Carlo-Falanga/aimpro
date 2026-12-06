@@ -434,6 +434,19 @@ impl Banco {
                 soglia: soglia_giro(None, 0.30),
             },
             Fase {
+                nome: "giro, vsync spento, bersaglio in metri (prova SmoothBot)",
+                tipo: Tipo::Giro {
+                    vsync: false,
+                    limite_per_hz: 0.0,
+                    pannello: false,
+                    suoni: false,
+                    scenario: "prova-smoothbot",
+                    clic_ms: 250,
+                },
+                secondi: g,
+                soglia: soglia_giro(None, 0.30),
+            },
+            Fase {
                 nome: "giro, vsync spento, scenario Whisphere",
                 tipo: Tipo::Giro {
                     vsync: false,

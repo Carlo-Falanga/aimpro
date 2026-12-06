@@ -47,6 +47,10 @@ pub struct Registro {
 
 /// Somma dei tempi comparsa→colpo del giro, ricavata dal suo riepilogo.
 fn somma_tempi(g: &Giro) -> f64 {
+    // Negli scenari di KovaaK's: fino all'ultima uccisione, così ogni bersaglio prende il tempo dalla precedente.
+    if let Some(k) = &g.k {
+        return k.ultima_uccisione * 1000.0;
+    }
     let r = g.riepilogo();
     r.tempo_medio_ms.map_or(0.0, |t| t * f64::from(r.colpi))
 }

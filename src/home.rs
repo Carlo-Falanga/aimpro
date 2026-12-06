@@ -660,9 +660,14 @@ fn campo(
     .inner
 }
 
-/// Il punteggio come lo mostra la home: i colpi interi, il tracking al centesimo in percento.
-fn punteggio(v: f64, tracking: bool) -> String {
-    if tracking { format!("{v:.2}%") } else { format!("{v:.0}") }
+/// Il punteggio come lo mostra la home: i colpi interi, il tracking al centesimo in percento, i punti di KovaaK's
+/// al decimo.
+fn punteggio(v: f64, formato: interfaccia::Formato) -> String {
+    match formato {
+        interfaccia::Formato::Percento => format!("{v:.2}%"),
+        interfaccia::Formato::Colpi => format!("{v:.0}"),
+        interfaccia::Formato::Punti => format!("{v:.1}"),
+    }
 }
 
 fn trova<'a>(scenari: &'a [Scenario], id: &str) -> Option<&'a Scenario> {
@@ -1097,6 +1102,13 @@ fn browser(
         |ui| {
             if h.scheda.scenari() {
                 for (n, s) in scenari.iter().enumerate() {
+                    // Con mille scenari si disegnano solo le righe che si vedono: le altre tengono solo il posto
+                    // (niente testo, niente ricerca del record nello storico).
+                    let posto = vec2(ui.available_width(), tl.n(40.0));
+                    if !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, posto)) {
+                        ui.allocate_exact_size(posto, Sense::hover());
+                        continue;
+                    }
                     let a = riga_scenario(ui, tl, n, s, c, info);
                     if a != Azione::Nessuna {
                         azione = a;
@@ -1245,8 +1257,8 @@ fn riga_scenario(ui: &mut Ui, tl: Tela, n: usize, s: &Scenario, c: &mut Config, 
     testo_corto(&p, pos2(x(611.0), y), s.categoria.nome(), tl.f(17.0, Peso::Normale), GRIGIO, tl.n(200.0));
     let record = info
         .storico
-        .and_then(|st| st.record(&s.id))
-        .map_or("-".into(), |v| punteggio(v, s.regole.tracking()));
+        .and_then(|st| st.record_con(&s.id, c.durata_s))
+        .map_or("-".into(), |v| punteggio(v, interfaccia::Formato::di(&s.regole)));
     testo(&p, pos2(x(895.0), y), Align2::RIGHT_CENTER, record, tl.f(17.0, Peso::Normale), BIANCO);
 
     // "+": aggiunge lo scenario a una delle proprie playlist.
@@ -1271,7 +1283,7 @@ fn riga_scenario(ui: &mut Ui, tl: Tela, n: usize, s: &Scenario, c: &mut Config, 
             c.playlist.push(nuova);
         }
     });
-    let risposta = risposta.on_hover_text(interfaccia::spiegazione(s));
+    let risposta = risposta.on_hover_text(interfaccia::spiegazione(s, c.durata_s));
     if risposta.double_clicked() && interfaccia::si_gioca(&info.menu) {
         c.scenario = s.id.clone();
         azione = Azione::Inizia;
@@ -1459,7 +1471,7 @@ fn leaderboard(ui: &mut Ui, tl: Tela, h: &mut Home, c: &Config, info: &InfoHome)
     let Some(s) = trova(info.menu.scenari, &c.scenario).or(info.menu.scenari.first()) else {
         return;
     };
-    let tracking = s.regole.tracking();
+    let formato = interfaccia::Formato::di(&s.regole);
     testo(&p, tl.p(1488.0, 162.0), Align2::CENTER_CENTER, &s.nome, tl.f(22.0, Peso::Grassetto), BIANCO);
     let Some(storico) = info.storico else {
         testo(
@@ -1473,7 +1485,7 @@ fn leaderboard(ui: &mut Ui, tl: Tela, h: &mut Home, c: &Config, info: &InfoHome)
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         return;
     };
-    let giri = classifica(storico, &s.id, h.solo_standard);
+    let giri = classifica(storico, &s.id, h.solo_standard, c.durata_s);
     let ultimo = giri.iter().max_by_key(|g| g.istante_ms).map(|g| (g.istante_ms, g.punteggio()));
     let piccolo = tl.f(17.0, Peso::Grassetto);
     testo(
@@ -1484,7 +1496,7 @@ fn leaderboard(ui: &mut Ui, tl: Tela, h: &mut Home, c: &Config, info: &InfoHome)
         piccolo.clone(),
         LAVANDA,
     );
-    let med = mediana(&giri).map_or("-".into(), |m| punteggio(m, tracking));
+    let med = mediana(&giri).map_or("-".into(), |m| punteggio(m, formato));
     testo(&p, tl.p(1480.0, 186.0), Align2::CENTER_CENTER, format!("Median: {med}"), piccolo.clone(), LAVANDA);
     let pct = ultimo.and_then(|(_, u)| percentile(&giri, u)).map_or("-".into(), |v| format!("{v:.1}"));
     testo(
@@ -1529,7 +1541,7 @@ fn leaderboard(ui: &mut Ui, tl: Tela, h: &mut Home, c: &Config, info: &InfoHome)
                 pr,
                 pos2(x(1760.0), y),
                 Align2::RIGHT_CENTER,
-                punteggio(g.punteggio(), tracking),
+                punteggio(g.punteggio(), formato),
                 f.clone(),
                 col,
             );
@@ -1872,8 +1884,18 @@ fn pannello_playlist(
 
 /// I giri dello scenario per la Leaderboard, dal migliore: solo quelli standard se `solo_standard`. A parità di
 /// punteggio prima il più vecchio (il record l'ha fatto lui).
-pub fn classifica<'a>(storico: &'a Storico, id: &'a str, solo_standard: bool) -> Vec<&'a GiroSalvato> {
-    let mut v: Vec<&GiroSalvato> = storico.giri_di(id).filter(|g| !solo_standard || g.standard()).collect();
+/// I giri dello scenario dal migliore; con `solo_standard` solo quelli coi parametri standard e lunghi `durata_s`
+/// (come il record: un giro da 60 s non si confronta con uno da 30).
+pub fn classifica<'a>(
+    storico: &'a Storico,
+    id: &'a str,
+    solo_standard: bool,
+    durata_s: f64,
+) -> Vec<&'a GiroSalvato> {
+    let mut v: Vec<&GiroSalvato> = storico
+        .giri_di(id)
+        .filter(|g| !solo_standard || (g.standard() && (g.durata_s - durata_s).abs() < 0.5))
+        .collect();
     v.sort_by(|a, b| b.punteggio().total_cmp(&a.punteggio()).then(a.istante_ms.cmp(&b.istante_ms)));
     v
 }
@@ -1989,11 +2011,19 @@ mod test {
             }
             st.aggiungi(g, ora(i as u16)).1.unwrap();
         }
-        let tutti = classifica(&st, id, false);
+        let tutti = classifica(&st, id, false, 30.0);
         let p: Vec<f64> = tutti.iter().map(|g| g.punteggio()).collect();
         assert_eq!(p, [45.0, 45.0, 38.0, 30.0]);
         assert!(tutti[0].istante_ms < tutti[1].istante_ms, "a pari punti prima il più vecchio");
-        let standard = classifica(&st, id, true);
+        // Un giro da 60 s non entra nella classifica standard da 30, e da solo fa quella da 60.
+        let mut lungo = giro_di_prova(50, 2_000);
+        lungo.durata_s = 60.0;
+        st.aggiungi(lungo, ora(9)).1.unwrap();
+        assert_eq!(classifica(&st, id, true, 60.0).len(), 1);
+        assert_eq!(classifica(&st, id, false, 30.0).len(), 5);
+        let tutti =
+            classifica(&st, id, false, 30.0).into_iter().filter(|g| g.durata_s < 31.0).collect::<Vec<_>>();
+        let standard = classifica(&st, id, true, 30.0);
         assert_eq!(standard.len(), 3);
         assert_eq!(mediana(&standard), Some(45.0));
         assert_eq!(mediana(&tutti), Some(41.5));
@@ -2022,7 +2052,7 @@ mod test {
         for (i, colpi) in [10u32, 20, 30, 40, 50].into_iter().enumerate() {
             st.aggiungi(giro_di_prova(colpi, 1_000 + i as i64), ora(i as u16)).1.unwrap();
         }
-        let g = classifica(&st, crate::storico::SCATTO, false);
+        let g = classifica(&st, crate::storico::SCATTO, false, 30.0);
         assert_eq!(percentile(&g, 50.0), Some(100.0));
         assert_eq!(percentile(&g, 10.0), Some(0.0));
         assert_eq!(percentile(&g, 30.0), Some(50.0));

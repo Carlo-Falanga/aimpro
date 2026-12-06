@@ -28,7 +28,7 @@ use crate::banco::Banco;
 use crate::camera;
 use crate::config::{self, Config};
 use crate::giro::{Caso, Esito, Giro, Riepilogo};
-use crate::grafica::{Grafica, MAX_SFERE, Scena, SferaGpu, Sfere, StratoEgui};
+use crate::grafica::{CorpoGpu, Grafica, MAX_CORPI, MAX_SFERE, Scena, SferaGpu, Sfere, StratoEgui};
 use crate::home::{self, Home, InfoHome, Pagina};
 use crate::ingresso::{Clic, Ingresso};
 use crate::interfaccia::{self, Azione, InfoMenu};
@@ -112,6 +112,8 @@ pub struct App {
     /// La sintesi di ogni giro per la schermata Statistiche, letta insieme allo storico.
     statistiche: Statistiche,
     storico_in_arrivo: Option<std::thread::JoinHandle<(Storico, Statistiche)>>,
+    /// Gli scenari letti dai file, in arrivo dal thread partito in `new`: li raccoglie `raccogli_scenari`.
+    scenari_in_arrivo: Option<std::thread::JoinHandle<(Vec<Scenario>, Vec<String>)>>,
     /// Cosa si guarda nella schermata Statistiche.
     vista: Vista,
     /// Quando è partito aimpro: i giri da qui in poi sono la sessione.
@@ -219,11 +221,12 @@ impl App {
         // Il banco li accende solo nella sua fase coi suoni.
         let suoni = Suoni::avvia(banco.is_none() && config.suoni, config.volume, &config.timbri.nomi());
         // Il banco usa solo gli scenari di aimpro: le sue misure non dipendono dai file di chi gioca.
-        let (scenari, avvisi_scenari) = if banco.is_some() {
-            (scenari::di_aimpro(), Vec::new())
-        } else {
-            scenari::carica(&scenari::cartella_predefinita())
-        };
+        // I file degli scenari (anche mille, convertiti da KovaaK's) si leggono in un thread mentre si crea la
+        // grafica: fino ad allora ci sono quelli di aimpro (`raccogli_scenari`).
+        let (scenari, avvisi_scenari) =
+            (if banco.is_some() { scenari::del_banco() } else { scenari::di_aimpro() }, Vec::new());
+        let scenari_in_arrivo =
+            banco.is_none().then(|| std::thread::spawn(|| scenari::carica(&scenari::cartella_predefinita())));
         let regole = scenari[0].regole;
         let scenario_statistiche = config.scenario.clone();
         let mut app = App {
@@ -248,6 +251,7 @@ impl App {
             storico: banco.is_some().then(Storico::vuoto),
             statistiche: Statistiche::default(),
             storico_in_arrivo: banco.is_none().then(|| std::thread::spawn(carica_storico)),
+            scenari_in_arrivo,
             vista: Vista::di(scenario_statistiche),
             avvio_ms: avvio,
             confronto: None,
@@ -421,6 +425,15 @@ impl App {
         &self.scenari[self.scenario_giro.min(self.scenari.len() - 1)]
     }
 
+    /// Prende gli scenari letti dal thread di `new` (aspetta, se non ha finito). Si chiama appena c'è la grafica,
+    /// prima di qualunque giro: lo scenario scelto si ritrova per id, quindi gli indici non cambiano sotto un giro.
+    fn raccogli_scenari(&mut self) {
+        if let Some((scenari, avvisi)) = self.scenari_in_arrivo.take().and_then(|t| t.join().ok()) {
+            self.scenari = scenari;
+            self.avvisi_scenari = avvisi;
+        }
+    }
+
     /// Sceglie lo scenario (lo usa il banco); dice se c'è.
     pub fn scegli_scenario(&mut self, id: &str) -> bool {
         let c = self.scenari.iter().any(|s| s.id == id);
@@ -442,7 +455,9 @@ impl App {
         self.scenario_giro = self.indice_scenario();
         self.parametri_giro =
             self.scenari[self.scenario_giro].regole.parametri_che_valgono(self.config.parametri());
-        let regole = self.scenari[self.scenario_giro].regole.con(self.parametri_giro);
+        let mut regole = self.scenari[self.scenario_giro].regole.con(self.parametri_giro);
+        // La durata è quella delle impostazioni, per tutti gli scenari.
+        regole.durata_ms = self.config.durata_s * 1000.0;
         self.giro = Giro::new(regole.stanza.occhio_mondo(), Caso::new(tempo::qpc() as u64), regole);
         // La stanza dello scenario: il buffer si rifà qui, fuori dal frame, solo se cambia.
         if let Some(g) = self.grafica.as_mut() {
@@ -614,6 +629,34 @@ impl App {
                 ],
             };
         }
+        // I corpi degli scenari di KovaaK's: il tratto in corso e la forma di ognuno.
+        let mut corpi = [CorpoGpu::default(); MAX_CORPI];
+        let mut n_corpi = 0;
+        if let Some(k) = &g.k {
+            n_corpi = k.n() as u32;
+            for (i, c) in corpi.iter_mut().enumerate().take(k.n()) {
+                let b = &k.bersagli[i];
+                let tr = b.corpo.tratto;
+                let s = k.k.profili[b.profilo].sagoma;
+                let forma = match s.forma {
+                    crate::bersagli::Forma::Ellissoide => 0.0,
+                    crate::bersagli::Forma::Cilindro => 1.0,
+                    crate::bersagli::Forma::Scatola => 2.0,
+                };
+                *c = CorpoGpu {
+                    a: [tr.t0 as f32, tr.p0.x as f32, tr.p0.y as f32, tr.p0.z as f32],
+                    b: [tr.v0.x as f32, tr.v0.y as f32, tr.v0.z as f32, tr.acc as f32],
+                    c: [
+                        tr.voluta.x as f32,
+                        tr.voluta.y as f32,
+                        tr.g as f32,
+                        if b.attivo { b.comparsa as f32 } else { 1.0e9 },
+                    ],
+                    d: [forma, s.altezza as f32, s.raggio as f32, s.testa as f32],
+                    e: [s.testa_su as f32, k.k.tempo as f32, 0.0, 0.0],
+                };
+            }
+        }
         Sfere {
             dati,
             n: n as u32,
@@ -626,6 +669,8 @@ impl App {
             tempo_s: (g.tempo_di_gioco(tempo_ms) / 1000.0) as f32,
             guardata: g.guarda(avanti).map(|i| i as u32),
             sparando: g.sparando(),
+            corpi,
+            n_corpi,
         }
     }
 
@@ -715,7 +760,7 @@ impl App {
             if c.giu {
                 // I suoni: un contatore atomico per il thread audio, niente attese.
                 match esito {
-                    Esito::Colpo => {
+                    Esito::Colpo | Esito::Danno => {
                         self.suoni.suona(Suono::Sparo);
                         self.suoni.suona(Suono::Colpo);
                     }
@@ -1125,6 +1170,7 @@ impl ApplicationHandler for App {
         match Grafica::new(finestra.clone(), self.config.vsync) {
             Ok(g) => {
                 self.grafica = Some(g);
+                self.raccogli_scenari();
                 // Mirino, colori e tema vanno alla grafica appena c'è.
                 self.applica_config();
             }
@@ -1309,6 +1355,7 @@ mod test {
             precisione: None,
             tempo_medio_ms: None,
             tracking: None,
+            punti: None,
         });
         for stato in [Stato::Pausa, riepilogo] {
             assert!(!pulsanti_pronti(stato, Some(e), e), "{stato:?}");

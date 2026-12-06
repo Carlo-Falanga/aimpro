@@ -325,9 +325,20 @@ impl Storico {
         self.giri.iter().filter(move |g| g.scenario == scenario)
     }
 
-    /// Il record dello scenario: il punteggio del giro migliore coi parametri standard.
+    /// Il record dello scenario: il punteggio del giro migliore coi parametri standard, di qualunque durata.
+    #[cfg(test)]
     pub fn record(&self, scenario: &str) -> Option<f64> {
         massimo(self.giri_di(scenario).filter(|g| g.standard()).map(GiroSalvato::punteggio))
+    }
+
+    /// Il record dello scenario fra i giri lunghi `durata_s` secondi coi parametri standard: un giro da 60 s non si
+    /// confronta con uno da 30.
+    pub fn record_con(&self, scenario: &str, durata_s: f64) -> Option<f64> {
+        massimo(
+            self.giri_di(scenario)
+                .filter(|g| g.standard() && (g.durata_s - durata_s).abs() < 0.5)
+                .map(GiroSalvato::punteggio),
+        )
     }
 
     /// Scrive il giro nel suo file e lo aggiunge allo storico; dice il confronto con il record di prima.
@@ -335,7 +346,7 @@ impl Storico {
     pub fn aggiungi(&mut self, mut g: GiroSalvato, ora: Ora) -> (Confronto, std::io::Result<PathBuf>) {
         let confronto = Confronto {
             punteggio: g.punteggio(),
-            record_prima: self.record(&g.scenario),
+            record_prima: self.record_con(&g.scenario, g.durata_s),
             standard: g.standard(),
         };
         let scritto = self.scrivi(&g, ora);
@@ -608,6 +619,22 @@ overshoot = 1
         assert_eq!((g.formato, g.colpi, g.punteggio(), g.tracking), (1, 88, 88.0, None));
         assert!(g.standard(), "senza parametri: quelli standard");
         assert_eq!(s.record(SCATTO), Some(88.0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn il_record_si_confronta_solo_alla_stessa_durata() {
+        let d = cartella_di_prova("durate");
+        let mut s = Storico::carica(d.clone());
+        let mut corto = giro_di_prova(0, 1);
+        (corto.durata_s, corto.punteggio) = (30.0, Some(40.0));
+        let mut lungo = corto.clone();
+        (lungo.durata_s, lungo.punteggio) = (60.0, Some(70.0));
+        s.aggiungi(corto.clone(), ora(1)).1.unwrap();
+        // Il primo giro da 60 s non ha un record di prima: quello da 30 non conta.
+        assert_eq!(s.aggiungi(lungo, ora(2)).0.record_prima, None);
+        assert_eq!(s.record_con(&corto.scenario, 30.0), Some(40.0));
+        assert_eq!(s.record_con(&corto.scenario, 60.0), Some(70.0));
         let _ = std::fs::remove_dir_all(&d);
     }
 

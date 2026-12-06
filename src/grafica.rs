@@ -62,6 +62,23 @@ pub struct SferaGpu {
     pub altro: [f32; 4],
 }
 
+/// Un corpo degli scenari di KovaaK's per lo shader: il tratto di moto (come `bersagli::Tratto`) e la forma.
+/// `a` = istante d'inizio del tratto (secondi dei bersagli) e piedi; `b` = velocità e accelerazione; `c` = velocità
+/// voluta (x, z), gravità e istante di comparsa (secondi di gioco; enorme se non è in campo); `d` = forma (0
+/// ellissoide, 1 cilindro, 2 scatola), altezza, raggio, raggio della testa; `e` = altezza del centro della testa e
+/// tempo dei bersagli per secondo di gioco.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug, Default)]
+pub struct CorpoGpu {
+    pub a: [f32; 4],
+    pub b: [f32; 4],
+    pub c: [f32; 4],
+    pub d: [f32; 4],
+    pub e: [f32; 4],
+}
+
+pub const MAX_CORPI: usize = crate::kovaaks::MAX_CORPI;
+
 /// Quello che nel giro cambia di rado (l'occhio, i colori dei bersagli, il tema della stanza, la zona, i tratti delle
 /// sfere): si riscrive solo quando cambia.
 #[repr(C)]
@@ -79,6 +96,8 @@ struct Uniformi {
     zona: [f32; 4],
     /// Le sfere in campo.
     sfere: [SferaGpu; MAX_SFERE],
+    /// I corpi in campo (scenari di KovaaK's).
+    corpi: [CorpoGpu; MAX_CORPI],
 }
 
 /// Le sfere di un frame.
@@ -93,6 +112,9 @@ pub struct Sfere {
     pub guardata: Option<u32>,
     /// Nel tracking, il tasto è giù: la sfera guardata prende il colore "colpito".
     pub sparando: bool,
+    /// I corpi degli scenari di KovaaK's (al posto delle sfere: allora `n` è 0).
+    pub corpi: [CorpoGpu; MAX_CORPI],
+    pub n_corpi: u32,
 }
 
 /// Un rettangolo del mirino o del tempo. `tipo`: 0 pieno, 1 barra del tempo, 2 anello (`anello` = raggi interno ed
@@ -140,6 +162,7 @@ pub struct Grafica {
     modi: Vec<wgpu::PresentMode>,
     p_stanza: wgpu::RenderPipeline,
     p_sfera: wgpu::RenderPipeline,
+    p_corpo: wgpu::RenderPipeline,
     p_rett: wgpu::RenderPipeline,
     b_stanza: wgpu::Buffer,
     vertici_stanza: u32,
@@ -165,19 +188,20 @@ pub struct Grafica {
 /// Una faccia della stanza: i quattro angoli e la normale verso l'interno.
 type Faccia = ([f32; 3], [f32; 3], [f32; 3], [f32; 3], [f32; 3]);
 
-/// I vertici della stanza `s`: pavimento a y = 0, davanti verso -z, l'occhio sull'asse x = 0, z = 0.
+/// I vertici della stanza `s`: pavimento a y = 0, davanti verso -z, l'occhio in x = 0, z = 0.
 fn stanza(s: Stanza) -> Vec<f32> {
-    let x = (s.larghezza / 2.0) as f32;
+    // Le pareti di lato: la stanza può essere spostata rispetto all'occhio (`lato`).
+    let (x0, x1) = ((s.lato - s.larghezza / 2.0) as f32, (s.lato + s.larghezza / 2.0) as f32);
     let y = s.altezza as f32;
     let (zf, zd) = (-s.profondita as f32, s.dietro as f32);
     // Sei facce viste da dentro: posizione e normale verso l'interno.
     let facce: [Faccia; 6] = [
-        ([-x, 0.0, zf], [x, 0.0, zf], [x, 0.0, zd], [-x, 0.0, zd], [0.0, 1.0, 0.0]),
-        ([-x, y, zf], [-x, y, zd], [x, y, zd], [x, y, zf], [0.0, -1.0, 0.0]),
-        ([-x, 0.0, zf], [-x, y, zf], [x, y, zf], [x, 0.0, zf], [0.0, 0.0, 1.0]),
-        ([-x, 0.0, zd], [x, 0.0, zd], [x, y, zd], [-x, y, zd], [0.0, 0.0, -1.0]),
-        ([-x, 0.0, zf], [-x, 0.0, zd], [-x, y, zd], [-x, y, zf], [1.0, 0.0, 0.0]),
-        ([x, 0.0, zf], [x, y, zf], [x, y, zd], [x, 0.0, zd], [-1.0, 0.0, 0.0]),
+        ([x0, 0.0, zf], [x1, 0.0, zf], [x1, 0.0, zd], [x0, 0.0, zd], [0.0, 1.0, 0.0]),
+        ([x0, y, zf], [x0, y, zd], [x1, y, zd], [x1, y, zf], [0.0, -1.0, 0.0]),
+        ([x0, 0.0, zf], [x0, y, zf], [x1, y, zf], [x1, 0.0, zf], [0.0, 0.0, 1.0]),
+        ([x0, 0.0, zd], [x1, 0.0, zd], [x1, y, zd], [x0, y, zd], [0.0, 0.0, -1.0]),
+        ([x0, 0.0, zf], [x0, 0.0, zd], [x0, y, zd], [x0, y, zf], [1.0, 0.0, 0.0]),
+        ([x1, 0.0, zf], [x1, y, zf], [x1, y, zd], [x1, 0.0, zd], [-1.0, 0.0, 0.0]),
     ];
     let mut out = Vec::with_capacity(36 * 6);
     for (a, b, c, d, n) in facce {
@@ -400,6 +424,7 @@ impl Grafica {
         );
         let premoltiplicato = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let p_sfera = pipeline("sfera", "vs_sfera", "fs_sfera", &[], premoltiplicato);
+        let p_corpo = pipeline("corpo", "vs_corpo", "fs_corpo", &[], premoltiplicato);
         let p_rett = pipeline(
             "rettangoli",
             "vs_rett",
@@ -442,6 +467,7 @@ impl Grafica {
             modi,
             p_stanza,
             p_sfera,
+            p_corpo,
             p_rett,
             b_stanza,
             vertici_stanza: (dati_stanza.len() / 6) as u32,
@@ -552,10 +578,11 @@ impl Grafica {
                 schermo: [self.config.width as f32, self.config.height as f32, frazione, self.scala],
             };
             // Senza sfere (menu, conto alla rovescia) si tengono quelle di prima: niente scrittura in più.
-            let precedenti = self
-                .uniformi_scritte
-                .map_or(([0.0; 4], [SferaGpu::default(); MAX_SFERE]), |u| (u.zona, u.sfere));
-            let (zona, sfere) = s.sfere.map_or(precedenti, |x| (x.zona, x.dati));
+            let precedenti = self.uniformi_scritte.map_or(
+                ([0.0; 4], [SferaGpu::default(); MAX_SFERE], [CorpoGpu::default(); MAX_CORPI]),
+                |u| (u.zona, u.sfere, u.corpi),
+            );
+            let (zona, sfere, corpi) = s.sfere.map_or(precedenti, |x| (x.zona, x.dati, x.corpi));
             let stanza = self.tema.colori();
             let u = Uniformi {
                 occhio: [s.occhio.x as f32, s.occhio.y as f32, s.occhio.z as f32, 0.0],
@@ -568,6 +595,7 @@ impl Grafica {
                 linee: aspetto::vec4_f(stanza.linee),
                 zona,
                 sfere,
+                corpi,
             };
             if self.uniformi_scritte != Some(u) {
                 self.queue.write_buffer(&self.b_uniformi, 0, bytemuck::bytes_of(&u));
@@ -624,6 +652,11 @@ impl Grafica {
                     let n = x.n.min(MAX_SFERE as u32);
                     if n > 0 {
                         pass.set_pipeline(&self.p_sfera);
+                        pass.draw(0..6, 0..n);
+                    }
+                    let n = x.n_corpi.min(MAX_CORPI as u32);
+                    if n > 0 {
+                        pass.set_pipeline(&self.p_corpo);
                         pass.draw(0..6, 0..n);
                     }
                 }
@@ -719,10 +752,10 @@ impl Grafica {
         }
     }
 
-    /// Un numero intero (al massimo 3 cifre, senza zeri davanti) da `x` verso destra, con le cifre alte `h` pixel
+    /// Un numero intero (al massimo `cifre::MAX_CIFRE` cifre, senza zeri davanti) da `x` verso destra, con le cifre alte `h` pixel
     /// a partire da `y`; dice dove finisce.
     fn numero(&mut self, n: u32, x: f32, y: f32, h: f32, colore: [f32; 4]) -> f32 {
-        let mut c = [0usize; 3];
+        let mut c = [0usize; cifre::MAX_CIFRE];
         let quante = cifre::cifre_di(n, &mut c);
         let mut x = x;
         for &i in &c[..quante] {
@@ -779,12 +812,13 @@ mod test {
             .write(&modulo, &info, None)
             .expect("HLSL");
         assert!(hlsl.contains("vs_sfera") && hlsl.contains("fs_sfera"));
+        assert!(hlsl.contains("vs_corpo") && hlsl.contains("fs_corpo"));
     }
 
     #[test]
     fn i_dati_dello_shader_hanno_le_misure_giuste() {
         assert_eq!(std::mem::size_of::<Immediati>(), 128);
-        // occhio, 7 colori, zona e 8 sfere da 32 byte: come `Uniformi` in scena.wgsl.
-        assert_eq!(std::mem::size_of::<Uniformi>(), 16 * 8 + 16 + 32 * MAX_SFERE);
+        // occhio, 7 colori, zona, 8 sfere da 32 byte e 16 corpi da 80: come `Uniformi` in scena.wgsl.
+        assert_eq!(std::mem::size_of::<Uniformi>(), 16 * 8 + 16 + 32 * MAX_SFERE + 80 * MAX_CORPI);
     }
 }

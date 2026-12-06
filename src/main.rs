@@ -4,6 +4,7 @@
 //! `aimpro --bench`    il banco di prova: misura da solo ed esce (`--secondi N` per fase di giro, `--uscita file`)
 //! `--finestra`        in una finestra normale invece che a schermo intero (per le prove)
 //! `--avvio file`      esce appena presentato il primo frame del menu e aggiunge al file i tempi dell'avvio
+//! `aimpro --converti <cartella dei .sce> <cartella di uscita>`  converte gli scenari di KovaaK's ed esce
 
 // In release niente finestra della console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -13,15 +14,19 @@ mod allocazioni;
 mod app;
 mod aspetto;
 mod banco;
+mod bersagli;
 mod camera;
 mod cifre;
 mod config;
+mod convertitore;
 mod giro;
+mod giro_kovaaks;
 mod grafica;
 mod home;
 mod impostazioni;
 mod ingresso;
 mod interfaccia;
+mod kovaaks;
 mod latenza;
 mod mirino;
 mod misure;
@@ -76,6 +81,26 @@ fn main() {
         let _ = sistema::SOLO_AVVIO.set(PathBuf::from(file));
     }
     let _ = log::set_logger(&REGISTRO).map(|()| log::set_max_level(log::LevelFilter::Warn));
+    if let Some(da) = argomento("--converti") {
+        // La release non ha una console sua: l'esito va in quella da cui è lanciato, se c'è.
+        #[cfg(not(debug_assertions))]
+        // SAFETY: nessun puntatore; se il padre non ha una console la chiamata fallisce e non succede niente.
+        let _ = unsafe {
+            windows::Win32::System::Console::AttachConsole(
+                windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
+            )
+        };
+        let a =
+            std::env::args().skip_while(|x| x != "--converti").nth(2).unwrap_or_else(|| "convertiti".into());
+        match convertitore::converti_cartella(std::path::Path::new(&da), std::path::Path::new(&a)) {
+            Ok((fatti, saltati)) => println!("convertiti {fatti}, saltati {saltati}: {a}/rapporto.md"),
+            Err(e) => {
+                eprintln!("conversione non riuscita: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let col_banco = std::env::args().any(|a| a == "--bench");
     // Un panic finisce in errore.txt e in una finestra di messaggio: senza console non lo vedrebbe nessuno.
     std::panic::set_hook(Box::new(move |info| {
