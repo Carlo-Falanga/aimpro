@@ -86,11 +86,18 @@ pub struct Regole {
     /// Dopo un colpo la sfera nuova compare dopo un'attesa a caso fra questi due (0 = subito): la reazione.
     pub ritardo_min_ms: f64,
     pub ritardo_max_ms: f64,
+    /// Colpi della raffica per abbattere una sfera; 1 = basta un clic (e niente raffica).
+    pub vita: u32,
 }
 
 impl Regole {
     pub fn tracking(&self) -> bool {
         self.punteggio == Punteggio::Tracking
+    }
+
+    /// Col tasto tenuto giù si spara a raffica: nel tracking e coi bersagli che hanno vita.
+    pub fn raffica(&self) -> bool {
+        self.tracking() || self.vita > 1
     }
 
     /// Le regole con i parametri del menu: raggio e velocità moltiplicati.
@@ -265,6 +272,8 @@ struct FileBersagli {
     ritardo_min_ms: f64,
     #[serde(default)]
     ritardo_max_ms: f64,
+    #[serde(default = "uno")]
+    vita: u32,
 }
 
 fn uno() -> u32 {
@@ -360,6 +369,12 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
     fra("bersagli.distanza_minima_gradi", f.bersagli.distanza_minima_gradi, 0.0, 40.0)?;
     fra("bersagli.ritardo_min_ms", f.bersagli.ritardo_min_ms, 0.0, 10_000.0)?;
     fra("bersagli.ritardo_max_ms", f.bersagli.ritardo_max_ms, f.bersagli.ritardo_min_ms, 10_000.0)?;
+    if !(1..=60).contains(&f.bersagli.vita) {
+        return Err(format!("bersagli.vita = {} fuori dai limiti (1 - 60)", f.bersagli.vita));
+    }
+    if f.punteggio == Punteggio::Tracking && f.bersagli.vita > 1 {
+        return Err("bersagli.vita vale solo negli scenari a colpi: nel tracking la sfera non si abbatte".into());
+    }
     fra("zona.imbardata_gradi", f.zona.imbardata_gradi, 0.0, 80.0)?;
     fra("zona.beccheggio_min_gradi", f.zona.beccheggio_min_gradi, -45.0, 45.0)?;
     fra("zona.beccheggio_max_gradi", f.zona.beccheggio_max_gradi, f.zona.beccheggio_min_gradi, 45.0)?;
@@ -390,6 +405,7 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
         cambio_max_ms: m.cambio_max_ms,
         ritardo_min_ms: f.bersagli.ritardo_min_ms,
         ritardo_max_ms: f.bersagli.ritardo_max_ms,
+        vita: f.bersagli.vita,
     };
     Ok(Scenario {
         id: id.to_string(),

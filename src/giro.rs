@@ -90,6 +90,8 @@ struct Sfera {
     cambio: f64,
     /// Quando compare (ms di gioco): dopo un colpo, negli scenari di reazione, passa un'attesa a caso.
     comparsa: f64,
+    /// I colpi della raffica già presi, negli scenari coi bersagli che hanno vita.
+    danni: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -128,7 +130,15 @@ pub struct Giro {
     /// Fin dove è arrivato il conto del tracking (ms, come gli istanti degli eventi).
     tracciato: f64,
     sul_bersaglio_ms: f64,
+    /// Nel tracking, col tasto giù si spara a raffica: i colpi sparati e quelli finiti sulla sfera (per i suoni), e
+    /// il tempo di gioco del prossimo.
+    spari: u32,
+    spari_a_segno: u32,
+    prossimo_sparo: f64,
 }
+
+/// Nel tracking, col tasto tenuto giù: un colpo ogni tanti ms (15 al secondo, come una mitraglietta).
+pub const RAFFICA_MS: f64 = 1000.0 / 15.0;
 
 impl Giro {
     pub fn new(occhio: DVec3, caso: Caso, regole: Regole) -> Self {
@@ -156,6 +166,9 @@ impl Giro {
             premuto: false,
             tracciato: 0.0,
             sul_bersaglio_ms: 0.0,
+            spari: 0,
+            spari_a_segno: 0,
+            prossimo_sparo: 0.0,
         }
     }
 
@@ -198,6 +211,10 @@ impl Giro {
         self.somma_tempi = 0.0;
         self.ultimo_colpo = 0.0;
         self.sul_bersaglio_ms = 0.0;
+        self.spari = 0;
+        self.spari_a_segno = 0;
+        self.prossimo_sparo = 0.0;
+        self.premuto = false;
         self.finito = false;
         self.in_corso = true;
         self.in_pausa = false;
@@ -360,18 +377,90 @@ impl Giro {
             return Esito::Ignorato;
         }
         if self.nel_conto(t) {
+            // Il clic che salta il conto non spara sui bersagli con vita (sarebbe un errore quasi sicuro, col
+            // mirino non ancora sopra una sfera): per sparare si ripreme. Nel tracking resta giù e il tempo conta.
             self.salta_conto(t);
+            if !self.regole.tracking() {
+                self.premuto = false;
+            }
+            return Esito::Ignorato;
+        }
+        if self.regole.raffica() {
+            self.spara(t, d);
             return Esito::Ignorato;
         }
         self.clic(t, d)
     }
 
+    /// Il giro si sta giocando all'istante `t` (partito, non in pausa, non finito)?
+    fn in_gioco(&self, t: f64) -> bool {
+        self.in_corso && !self.in_pausa && t >= self.inizio && t - self.inizio < self.regole.durata_ms
+    }
+
+    /// Nel tracking, il tasto appena premuto: il primo colpo della raffica parte subito.
+    fn spara(&mut self, t: f64, d: DVec3) {
+        if !self.in_gioco(t) {
+            return;
+        }
+        self.avanza(t);
+        let tg = self.tempo_di_gioco(t);
+        // Non più di 15 colpi al secondo neanche cliccando: il clic veloce non batte la raffica.
+        if tg < self.prossimo_sparo {
+            return;
+        }
+        self.colpo_raffica(tg, d);
+        self.prossimo_sparo = tg + RAFFICA_MS;
+    }
+
+    /// Un colpo della raffica al tempo di gioco `tg`. Nel tracking conta solo per i suoni; coi bersagli che hanno
+    /// vita toglie un punto alla sfera guardata e la abbatte quando arriva a zero, e un colpo fuori è un errore.
+    fn colpo_raffica(&mut self, tg: f64, d: DVec3) {
+        self.spari = self.spari.wrapping_add(1);
+        let tracking = self.regole.tracking();
+        match self.guarda(d) {
+            Some(i) => {
+                self.spari_a_segno = self.spari_a_segno.wrapping_add(1);
+                if !tracking {
+                    self.sfere[i].danni += 1;
+                    if self.sfere[i].danni >= self.regole.vita {
+                        self.abbatti(i, tg);
+                    }
+                }
+            }
+            None if !tracking => self.errori += 1,
+            None => {}
+        }
+    }
+
+    /// La sfera `i` è abbattuta al tempo di gioco `tg`: conta il colpo e al suo posto ne nasce un'altra.
+    fn abbatti(&mut self, i: usize, tg: f64) {
+        self.colpi += 1;
+        // Dal colpo prima o, se è comparsa dopo, dalla comparsa: con l'attesa è il tempo di reazione.
+        self.somma_tempi += tg - self.ultimo_colpo.max(self.sfere[i].comparsa);
+        self.ultimo_colpo = tg;
+        self.colpita = self.centri[i];
+        self.nuova_sfera(i, tg, false);
+        // La sfera nuova è un'altra comparsa, anche se si vede subito.
+        self.visibili &= !(1u8 << i);
+        self.centri[i] = self.centro_a(i, tg);
+    }
+
+    /// Si spara a raffica (tasto giù a giro partito)? La sfera guardata prende il colore "colpito".
+    pub fn sparando(&self) -> bool {
+        self.regole.raffica() && self.premuto && self.partito && self.in_corso && !self.in_pausa
+    }
+
+    /// I colpi della raffica da `inizia`, e quelli finiti su una sfera: i suoni partono quando cambiano.
+    pub fn spari(&self) -> (u32, u32) {
+        (self.spari, self.spari_a_segno)
+    }
+
     /// Un clic all'istante `t` (quello dell'evento) guardando nella direzione `d` (versore), con le sfere dove sono a
-    /// quell'istante. Negli scenari di tracking i clic non contano.
+    /// quell'istante. Negli scenari a raffica (tracking, bersagli con vita) i clic non contano.
     pub fn clic(&mut self, t: f64, d: DVec3) -> Esito {
         if !self.in_corso
             || self.in_pausa
-            || self.regole.tracking()
+            || self.regole.raffica()
             || t < self.inizio
             || t - self.inizio >= self.regole.durata_ms
         {
@@ -381,15 +470,7 @@ impl Giro {
         let tg = self.tempo_di_gioco(t);
         match self.guarda(d) {
             Some(i) => {
-                self.colpi += 1;
-                // Dal colpo prima o, se è comparsa dopo, dalla comparsa: con l'attesa è il tempo di reazione.
-                self.somma_tempi += tg - self.ultimo_colpo.max(self.sfere[i].comparsa);
-                self.ultimo_colpo = tg;
-                self.colpita = self.centri[i];
-                self.nuova_sfera(i, tg, false);
-                // La sfera nuova è un'altra comparsa, anche se si vede subito.
-                self.visibili &= !(1u8 << i);
-                self.centri[i] = self.centro_a(i, tg);
+                self.abbatti(i, tg);
                 Esito::Colpo
             }
             None => {
@@ -402,15 +483,28 @@ impl Giro {
     /// Il tracking fino all'istante `t`, con il mirino in direzione `d`: il tratto da dove era arrivato conta se il
     /// tasto era giù e, a `t`, il mirino è sulla sfera. Si chiama a ogni evento del tasto e a ogni frame.
     pub fn traccia(&mut self, t: f64, d: DVec3) {
-        if !self.regole.tracking() || !self.in_corso || self.in_pausa {
+        if !self.regole.raffica() || !self.in_corso || self.in_pausa {
             return;
         }
         let da = self.tracciato.max(self.inizio);
         let a = t.min(self.inizio + self.regole.durata_ms);
-        if self.premuto && a > da {
+        if self.regole.tracking() && self.premuto && a > da {
             self.avanza(a);
             if self.guarda(d).is_some() {
                 self.sul_bersaglio_ms += a - da;
+            }
+        }
+        // La raffica: i colpi scaduti fino a `t`, con la visuale di adesso. Dopo un buco lungo (un frame bloccato)
+        // si riparte da adesso, senza una scarica di colpi arretrati.
+        if self.premuto && self.in_gioco(t) {
+            let tg = self.tempo_di_gioco(t);
+            if tg - self.prossimo_sparo > 4.0 * RAFFICA_MS {
+                self.prossimo_sparo = tg;
+            }
+            self.avanza(t);
+            while self.prossimo_sparo <= tg {
+                self.colpo_raffica(tg, d);
+                self.prossimo_sparo += RAFFICA_MS;
             }
         }
         self.tracciato = self.tracciato.max(t);
@@ -424,18 +518,25 @@ impl Giro {
             let p = if giocato > 0.0 { (self.sul_bersaglio_ms / giocato).clamp(0.0, 1.0) } else { 0.0 };
             return ((p * 100.0).round() as u32, None);
         }
+        (self.colpi, self.precisione().map(|p| (p * 100.0).round() as u32))
+    }
+
+    /// Colpi a segno sul totale, fra 0 e 1 (`None` senza colpi sparati): coi clic i colpi sui clic, con la raffica
+    /// i colpi della raffica finiti su una sfera.
+    fn precisione(&self) -> Option<f64> {
+        if self.regole.vita > 1 {
+            return (self.spari > 0).then(|| f64::from(self.spari_a_segno) / f64::from(self.spari));
+        }
         let clic = self.colpi + self.errori;
-        let precisione = (clic > 0).then(|| (f64::from(self.colpi) * 100.0 / f64::from(clic)).round() as u32);
-        (self.colpi, precisione)
+        (clic > 0).then(|| f64::from(self.colpi) / f64::from(clic))
     }
 
     pub fn riepilogo(&self) -> Riepilogo {
-        let clic = self.colpi + self.errori;
         let tracking = self.regole.tracking();
         Riepilogo {
             colpi: self.colpi,
             errori: self.errori,
-            precisione: (!tracking && clic > 0).then(|| f64::from(self.colpi) / f64::from(clic)),
+            precisione: if tracking { None } else { self.precisione() },
             tempo_medio_ms: (self.colpi > 0).then(|| self.somma_tempi / f64::from(self.colpi)),
             tracking: tracking.then(|| (self.sul_bersaglio_ms / self.regole.durata_ms).clamp(0.0, 1.0)),
         }
@@ -476,6 +577,7 @@ impl Giro {
         }
         self.sfere[i].tratto = tratto;
         self.sfere[i].comparsa = comparsa;
+        self.sfere[i].danni = 0;
         self.sfere[i].cambio = comparsa + self.intervallo_cambio();
         self.versione += 1;
     }
@@ -527,12 +629,12 @@ impl Giro {
 #[cfg(test)]
 pub mod test {
     use super::*;
-    use crate::scenari::{Parametri, Regole, di_aimpro};
+    use crate::scenari::{Parametri, Regole, di_aimpro, di_prova};
 
     pub const OCCHIO: DVec3 = DVec3::new(0.0, 1.7, 0.0);
 
     pub fn regole(id: &str) -> Regole {
-        di_aimpro().into_iter().find(|s| s.id == id).unwrap().regole
+        di_prova().into_iter().chain(di_aimpro()).find(|s| s.id == id).unwrap().regole
     }
 
     /// Un giro dello scenario `id` partito a `t`, senza conto alla rovescia.
@@ -1046,6 +1148,100 @@ pub mod test {
             let p = tracking(id, |_| true, |_| true);
             assert!((p - 1.0).abs() < 1e-3, "{id}: {p}");
         }
+    }
+
+    #[test]
+    fn nel_tracking_il_tasto_tenuto_spara_a_raffica() {
+        let mut g = partito("filo", 3, 0.0);
+        g.avanza(1000.0);
+        // Due secondi col tasto giù sulla sfera: il primo colpo subito, poi uno ogni RAFFICA_MS.
+        g.tasto(1000.0, true, mira_a(&g, 0));
+        assert_eq!(g.spari(), (1, 1));
+        assert!(g.sparando());
+        for passo in 1000..=3000 {
+            let t = f64::from(passo);
+            g.avanza(t);
+            g.traccia(t, mira_a(&g, 0));
+        }
+        // A 1000 ms e poi ogni 66,7 ms fino a 3000 compreso.
+        let attesi = 31;
+        assert_eq!(g.spari(), (attesi, attesi));
+        // Un secondo fuori dalla sfera: si spara ancora, ma niente a segno.
+        for passo in 3001..=4000 {
+            let t = f64::from(passo);
+            g.avanza(t);
+            g.traccia(t, -mira_a(&g, 0));
+        }
+        let (sparati, a_segno) = g.spari();
+        assert_eq!(a_segno, attesi);
+        assert!(sparati >= attesi + 14 && sparati <= attesi + 16, "{sparati}");
+        // Tasto su: la raffica si ferma.
+        g.tasto(4000.0, false, mira_a(&g, 0));
+        assert!(!g.sparando());
+        for passo in 4001..=5000 {
+            g.traccia(f64::from(passo), mira_a(&g, 0));
+        }
+        assert_eq!(g.spari().0, sparati);
+    }
+
+    #[test]
+    fn un_bersaglio_con_vita_cade_dopo_tanti_colpi_della_raffica() {
+        let mut g = partito("voxtargetswitch", 7, 0.0);
+        let vita = g.regole.vita;
+        assert_eq!(vita, 4);
+        g.avanza(1000.0);
+        // Un clic secco non abbatte: è solo il primo colpo della raffica.
+        g.tasto(1000.0, true, mira_a(&g, 0));
+        assert_eq!((g.colpi, g.spari()), (0, (1, 1)));
+        // Tenendo premuto sulla sfera 0: cade al colpo numero `vita`, cioè dopo (vita - 1) intervalli.
+        let mut passo = 1000;
+        while g.colpi == 0 && passo < 3000 {
+            passo += 1;
+            let t = f64::from(passo);
+            g.avanza(t);
+            g.traccia(t, mira_a(&g, 0));
+        }
+        assert_eq!(g.colpi, 1);
+        assert_eq!(g.spari(), (vita, vita));
+        let atteso = 1000.0 + f64::from(vita - 1) * RAFFICA_MS;
+        assert!((f64::from(passo) - atteso).abs() <= 1.0, "{passo} invece di {atteso}");
+        // Un colpo fuori è un errore, e la precisione è sui colpi della raffica.
+        g.tasto(f64::from(passo), false, mira_a(&g, 0));
+        g.tasto(f64::from(passo) + 100.0, true, -mira_a(&g, 0));
+        assert_eq!(g.errori, 1);
+        let r = g.riepilogo();
+        assert_eq!(r.precisione, Some(f64::from(vita) / f64::from(vita + 1)));
+        assert_eq!(r.tracking, None);
+    }
+
+    #[test]
+    fn il_clic_che_salta_il_conto_non_spara_e_cliccando_non_si_supera_la_raffica() {
+        let mut g = Giro::new(OCCHIO, Caso::new(7), regole("voxtargetswitch"));
+        g.inizia(0.0);
+        let d = DVec3::new(0.0, 0.0, -1.0);
+        g.tasto(10.0, true, d);
+        g.traccia(300.0, d);
+        assert_eq!(g.spari().0, 0, "il clic che salta il conto non spara, neanche tenuto");
+        // Venti clic in mezzo secondo: al più 15 colpi al secondo, cioè 8.
+        for i in 0..20 {
+            let t = 1000.0 + f64::from(i) * 25.0;
+            g.tasto(t, true, d);
+            g.tasto(t + 5.0, false, d);
+        }
+        assert!(g.spari().0 <= 8, "{}", g.spari().0);
+        assert!(g.spari().0 >= 7, "{}", g.spari().0);
+    }
+
+    #[test]
+    fn negli_scenari_a_clic_non_c_e_raffica() {
+        let mut g = partito("scatto", 3, 0.0);
+        g.tasto(1000.0, true, mira(&g));
+        for passo in 1000..=2000 {
+            g.traccia(f64::from(passo), mira(&g));
+        }
+        assert_eq!(g.spari(), (0, 0));
+        assert!(!g.sparando());
+        assert_eq!(g.colpi, 1);
     }
 
     #[test]

@@ -2,17 +2,10 @@
 //!
 //! Vanno alla scheda video nel buffer delle uniformi, riscritto solo quando cambiano (`grafica.rs`): lo shader
 //! sceglie il colore di ogni sfera dal suo stato con `colore_bersaglio` (guardata dall'indice della sfera sotto il
-//! mirino, colpita per l'istanza del lampo), quindi regge anche con più sfere.
+//! mirino, colpita se è quella sotto il mirino mentre nel tracking si spara), quindi regge anche con più sfere.
+//! Una sfera colpita in uno scenario a clic sparisce subito: niente dissolvenza.
 
 use serde::{Deserialize, Serialize};
-
-/// Quanto dura il lampo del bersaglio colpito, nel punto dove era.
-pub const LAMPO_MS: f64 = 120.0;
-
-/// Quanto è ancora visibile il lampo di un colpo dato `ms` fa: da 1 a 0, `None` quando è finito.
-pub fn lampo(ms_dal_colpo: f64) -> Option<f32> {
-    (0.0..LAMPO_MS).contains(&ms_dal_colpo).then(|| (1.0 - ms_dal_colpo / LAMPO_MS) as f32)
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -169,11 +162,4 @@ mod test {
         }
     }
 
-    #[test]
-    fn il_lampo_finisce() {
-        assert_eq!(lampo(0.0), Some(1.0));
-        assert!(lampo(60.0).unwrap() > 0.4 && lampo(60.0).unwrap() < 0.6);
-        assert_eq!(lampo(LAMPO_MS), None);
-        assert_eq!(lampo(-1.0), None);
-    }
 }

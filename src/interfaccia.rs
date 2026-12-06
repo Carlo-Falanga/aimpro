@@ -31,8 +31,8 @@ pub enum Azione {
     Aggiorna,
     /// Le impostazioni sono cambiate: si salvano e si applicano.
     Impostazioni,
-    /// "Senti": il suono del colpo, col volume scelto.
-    ProvaSuono,
+    /// "Senti": un timbro del catalogo (l'indice), col volume scelto; `u8::MAX` = quello del colpo.
+    ProvaSuono(u8),
     Chiudi,
 }
 
@@ -501,8 +501,8 @@ pub fn impostazioni(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> Azione {
             }
         }
         Sezione::Suoni => match crate::impostazioni::suoni(ui, c, info.audio_guasto) {
-            Some(true) => azione = Azione::ProvaSuono,
-            Some(false) => azione = Azione::Impostazioni,
+            Some(Some(i)) => azione = Azione::ProvaSuono(i),
+            Some(None) => azione = Azione::Impostazioni,
             None => {}
         },
     }

@@ -7,7 +7,7 @@
 struct Immediati {
     vp: mat4x4<f32>,
     // x tempo di gioco in secondi (il moto delle sfere), y indice della sfera guardata (-1 nessuna),
-    // z opacità del lampo della sfera colpita, w indice dell'istanza del lampo (-1 nessuno)
+    // z 1 se nel tracking si sta sparando (la sfera guardata prende il colore "colpito"), w libero
     tempo: vec4<f32>,
     destra: vec4<f32>,
     su: vec4<f32>,
@@ -38,8 +38,8 @@ struct Uniformi {
     linee: vec4<f32>,
     // imbardata minima, massima, beccheggio minimo, massimo dei centri
     zona: vec4<f32>,
-    // le sfere in campo e, subito dopo l'ultima, quella del lampo (ferma dove è stata colpita)
-    sfere: array<Sfera, 9>,
+    // le sfere in campo
+    sfere: array<Sfera, 8>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniformi;
@@ -173,21 +173,17 @@ fn fs_sfera(i: UscitaSfera) -> @location(0) vec4<f32> {
     let d2 = dot(oc, oc) - b * b;
     let dist = sqrt(max(d2, 0.0)) - r;
     // Bordo morbido largo un pixel.
-    // L'istanza del lampo sfuma; le altre sono piene.
-    let lampo = f32(i.indice) == f.tempo.w;
-    let alfa = clamp(0.5 - dist / max(fwidth(dist), 1e-6), 0.0, 1.0) * select(1.0, f.tempo.z, lampo);
+    let alfa = clamp(0.5 - dist / max(fwidth(dist), 1e-6), 0.0, 1.0);
     if (alfa <= 0.0) {
         discard;
     }
     let h = sqrt(max(r * r - d2, 0.0));
     let punto = u.occhio.xyz + rd * (b - h);
     let n = normalize(punto - c);
-    // Lo stato per il colore: 2 la sfera del lampo, 1 quella guardata, 0 le altre.
+    // Lo stato per il colore: 1 quella guardata (2 se nel tracking si spara), 0 le altre.
     var stato = 0.0;
-    if (lampo) {
-        stato = 2.0;
-    } else if (f32(i.indice) == f.tempo.y) {
-        stato = 1.0;
+    if (f32(i.indice) == f.tempo.y) {
+        stato = 1.0 + f.tempo.z;
     }
     let luce = normalize(vec3<f32>(0.35, 0.8, 0.45));
     let diffusa = max(dot(n, luce), 0.0);

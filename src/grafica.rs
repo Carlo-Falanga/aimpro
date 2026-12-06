@@ -75,8 +75,8 @@ struct Uniformi {
     linee: [f32; 4],
     /// Imbardata minima e massima, beccheggio minimo e massimo dei centri (radianti): i bordi dei rimbalzi.
     zona: [f32; 4],
-    /// Le sfere in campo e, subito dopo l'ultima, quella del lampo.
-    sfere: [SferaGpu; MAX_SFERE + 1],
+    /// Le sfere in campo.
+    sfere: [SferaGpu; MAX_SFERE],
 }
 
 /// Le sfere di un frame.
@@ -89,8 +89,8 @@ pub struct Sfere {
     pub tempo_s: f32,
     /// La sfera sotto il mirino (il suo colore è "guardato").
     pub guardata: Option<u32>,
-    /// La sfera appena colpita, ferma dove era, e l'opacità del lampo.
-    pub lampo: Option<(SferaGpu, f32)>,
+    /// Nel tracking, il tasto è giù: la sfera guardata prende il colore "colpito".
+    pub sparando: bool,
 }
 
 /// Un rettangolo del mirino o del tempo. `tipo`: 0 pieno, 1 barra del tempo, 2 anello (`anello` = raggi interno ed
@@ -466,32 +466,23 @@ impl Grafica {
         if let Some(s) = scena {
             let (secondi, frazione) = s.tempo.unwrap_or((0, 0.0));
             let guardata = s.sfere.and_then(|x| x.guardata).map_or(-1.0, |i| i as f32);
-            let lampo = s.sfere.and_then(|x| x.lampo.map(|(_, a)| (x.n as f32, a)));
-            // tempo = tempo di gioco, sfera guardata, opacità del lampo, indice dell'istanza del lampo (-1 nessuno).
+            // tempo = tempo di gioco, sfera guardata, 1 se nel tracking si sta sparando, libero.
             immediati = Immediati {
                 vp: s.vp.to_cols_array_2d(),
                 tempo: [
                     s.sfere.map_or(0.0, |x| x.tempo_s),
                     guardata,
-                    lampo.map_or(0.0, |l| l.1),
-                    lampo.map_or(-1.0, |l| l.0),
+                    s.sfere.map_or(0.0, |x| f32::from(u8::from(x.sparando))),
+                    0.0,
                 ],
                 destra: [s.destra.x as f32, s.destra.y as f32, s.destra.z as f32, 0.0],
                 su: [s.su.x as f32, s.su.y as f32, s.su.z as f32, 0.0],
                 schermo: [self.config.width as f32, self.config.height as f32, frazione, self.scala],
             };
-            // Senza sfere (menu, conto alla rovescia) si tengono quelle di prima: niente scrittura in più. Lo stesso
-            // per il posto del lampo quando il lampo è finito.
-            let precedenti = self
-                .uniformi_scritte
-                .map_or(([0.0; 4], [SferaGpu::default(); MAX_SFERE + 1]), |u| (u.zona, u.sfere));
-            let (zona, sfere) = s.sfere.map_or(precedenti, |x| {
-                let mut a = precedenti.1;
-                a[..MAX_SFERE].copy_from_slice(&x.dati);
-                let n = (x.n as usize).min(MAX_SFERE);
-                a[n] = x.lampo.map_or(precedenti.1[n], |l| l.0);
-                (x.zona, a)
-            });
+            // Senza sfere (menu, conto alla rovescia) si tengono quelle di prima: niente scrittura in più.
+            let precedenti =
+                self.uniformi_scritte.map_or(([0.0; 4], [SferaGpu::default(); MAX_SFERE]), |u| (u.zona, u.sfere));
+            let (zona, sfere) = s.sfere.map_or(precedenti, |x| (x.zona, x.dati));
             let stanza = self.tema.colori();
             let u = Uniformi {
                 occhio: [s.occhio.x as f32, s.occhio.y as f32, s.occhio.z as f32, 0.0],
@@ -557,9 +548,7 @@ impl Grafica {
                 pass.set_vertex_buffer(0, self.b_stanza.slice(..));
                 pass.draw(0..self.vertici_stanza, 0..1);
                 if let Some(x) = s.sfere {
-                    // Le sfere in campo e, se c'è, il lampo della sfera colpita: l'ultima istanza, quindi sopra le
-                    // altre, con la sua opacità.
-                    let n = x.n.min(MAX_SFERE as u32) + u32::from(x.lampo.is_some());
+                    let n = x.n.min(MAX_SFERE as u32);
                     if n > 0 {
                         pass.set_pipeline(&self.p_sfera);
                         pass.draw(0..6, 0..n);
@@ -748,7 +737,7 @@ mod test {
     #[test]
     fn i_dati_dello_shader_hanno_le_misure_giuste() {
         assert_eq!(std::mem::size_of::<Immediati>(), 128);
-        // occhio, 7 colori, zona e 9 sfere da 32 byte (8 più il lampo): come `Uniformi` in scena.wgsl.
-        assert_eq!(std::mem::size_of::<Uniformi>(), 16 * 8 + 16 + 32 * (MAX_SFERE + 1));
+        // occhio, 7 colori, zona e 8 sfere da 32 byte: come `Uniformi` in scena.wgsl.
+        assert_eq!(std::mem::size_of::<Uniformi>(), 16 * 8 + 16 + 32 * MAX_SFERE);
     }
 }
