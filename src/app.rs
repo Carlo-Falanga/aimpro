@@ -223,7 +223,8 @@ impl App {
         // Il banco usa solo gli scenari di aimpro: le sue misure non dipendono dai file di chi gioca.
         // I file degli scenari (anche mille, convertiti da KovaaK's) si leggono in un thread mentre si crea la
         // grafica: fino ad allora ci sono quelli di aimpro (`raccogli_scenari`).
-        let (scenari, avvisi_scenari) = (scenari::di_aimpro(), Vec::new());
+        let (scenari, avvisi_scenari) =
+            (if banco.is_some() { scenari::del_banco() } else { scenari::di_aimpro() }, Vec::new());
         let scenari_in_arrivo =
             banco.is_none().then(|| std::thread::spawn(|| scenari::carica(&scenari::cartella_predefinita())));
         let regole = scenari[0].regole;

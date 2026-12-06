@@ -687,6 +687,17 @@ pub fn di_aimpro() -> Vec<Scenario> {
         .collect()
 }
 
+/// Gli scenari del banco: quelli di aimpro e quello di prova a bersagli in metri (`scenari\prove`), così il banco
+/// misura anche il motore dei corpi senza dipendere dai file di chi gioca.
+pub fn del_banco() -> Vec<Scenario> {
+    let mut s = di_aimpro();
+    s.push(
+        leggi(include_str!("../scenari/prove/kovaaks-smoothbot.toml"))
+            .expect("scenario di prova a bersagli in metri"),
+    );
+    s
+}
+
 /// `%APPDATA%\aimpro\scenari`, accanto alle impostazioni.
 pub fn cartella_predefinita() -> PathBuf {
     let config = crate::config::percorso_predefinito();
