@@ -181,6 +181,11 @@ impl Giro {
         self.regole.raggio
     }
 
+    /// Dove sta l'occhio (dalla stanza dello scenario).
+    pub fn occhio(&self) -> DVec3 {
+        self.occhio
+    }
+
     pub fn n_sfere(&self) -> usize {
         self.regole.sfere
     }
@@ -337,7 +342,8 @@ impl Giro {
 
     fn centro_a(&self, i: usize, tg: f64) -> DVec3 {
         let (imb, bec) = self.angoli_a(i, tg);
-        self.occhio + avanti(imb, bec) * self.regole.distanza
+        let d = avanti(imb, bec);
+        self.occhio + d * self.regole.distanza_lungo(d)
     }
 
     /// La sfera che il raggio dall'occhio in direzione `d` tocca, con i centri dell'ultimo `avanza`; se ne tocca più
@@ -547,9 +553,20 @@ impl Giro {
         let r = self.regole;
         let vecchia = self.angoli_a(i, tg);
         let mut scelta = vecchia;
+        // Sulla parete il punto si sceglie uniforme sul rettangolo della zona portato sulla parete (non uniforme
+        // negli angoli): come i punti di comparsa delle mappe "1wall" di KovaaK's.
+        let d = r.stanza.profondita;
         for _ in 0..64 {
-            let imb = (self.caso.prossimo() * 2.0 - 1.0) * r.imbardata_max;
-            let bec = r.beccheggio_min + self.caso.prossimo() * (r.beccheggio_max - r.beccheggio_min);
+            let (imb, bec) = if r.sulla_parete {
+                let x = (self.caso.prossimo() * 2.0 - 1.0) * d * r.imbardata_max.tan();
+                let y = d
+                    * (r.beccheggio_min.tan()
+                        + self.caso.prossimo() * (r.beccheggio_max.tan() - r.beccheggio_min.tan()));
+                (x.atan2(d), y.atan2(x.hypot(d)))
+            } else {
+                let imb = (self.caso.prossimo() * 2.0 - 1.0) * r.imbardata_max;
+                (imb, r.beccheggio_min + self.caso.prossimo() * (r.beccheggio_max - r.beccheggio_min))
+            };
             scelta = (imb, bec);
             let dir = avanti(imb, bec);
             let minimo = r.distanza_minima.cos();
@@ -1230,6 +1247,42 @@ pub mod test {
         }
         assert!(g.spari().0 <= 8, "{}", g.spari().0);
         assert!(g.spari().0 >= 7, "{}", g.spari().0);
+    }
+
+    #[test]
+    fn sulla_parete_le_sfere_toccano_la_parete_di_fronte() {
+        for id in ["1wall6targets-te", "1wall5targets-pasu"] {
+            sulla_parete(id);
+        }
+    }
+
+    /// Le sfere di `id` stanno appoggiate alla parete di fronte, anche quando si muovono (pasu).
+    fn sulla_parete(id: &str) {
+        let r = regole(id);
+        assert!(r.sulla_parete);
+        let occhio = r.stanza.occhio_mondo();
+        let mut g = Giro::new(occhio, Caso::new(41), r);
+        g.inizia(0.0);
+        g.salta_conto(0.0);
+        let mut alte = 0;
+        for k in 0..200 {
+            let t = f64::from(k) * 10.0;
+            g.avanza(t);
+            for &c in &g.centri[..g.n_sfere()] {
+                // Il centro un raggio davanti alla parete, dentro la stanza.
+                assert!((c.z + r.stanza.profondita - r.raggio).abs() < 1e-9, "z = {}", c.z);
+                assert!(c.x.abs() + r.raggio <= r.stanza.larghezza / 2.0);
+                assert!(c.y - r.raggio >= 0.0 && c.y + r.raggio <= r.stanza.altezza);
+                if c.y - occhio.y > 3.0 {
+                    alte += 1;
+                }
+            }
+            // Colpisce una sfera: ne nasce un'altra.
+            g.tasto(t + 1.0, true, (g.centri[0] - occhio).normalize());
+            g.tasto(t + 2.0, false, (g.centri[0] - occhio).normalize());
+        }
+        assert!(g.colpi >= 100, "{}", g.colpi);
+        assert!(alte > 0, "la zona sale ben sopra l'occhio");
     }
 
     #[test]

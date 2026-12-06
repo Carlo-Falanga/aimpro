@@ -701,16 +701,13 @@ pub fn home(ui: &mut Ui, h: &mut Home, c: &mut Config, vista: &mut Vista, info: 
                 ),
                 None => attesa_storico(ui),
             }),
-            Pagina::Impostazioni => pagina_piena(ui, tl, "SETTINGS", Icona::Ingranaggio, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("impostazioni")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_max_width(ui.available_width().min(900.0));
-                        interfaccia::impostazioni(ui, c, &info.menu)
-                    })
-                    .inner
-            }),
+            // Le impostazioni in una finestra sopra la home (Carlo, 06/12/2026: "una modale", con la X): si chiude
+            // con la X, con Esc o cliccando fuori.
+            Pagina::Impostazioni => {
+                let sotto = principale(ui, tl, h, c, info, &aimpro);
+                let a = impostazioni_modale(ui, tl, h, c, info);
+                if a != Azione::Nessuna { a } else { sotto }
+            }
         };
         h.aimpro.1 = aimpro;
         if pagina != Azione::Nessuna {
@@ -773,6 +770,59 @@ fn pagina_piena(
         contenuto(ui)
     })
     .inner
+}
+
+/// La finestra delle impostazioni, al centro sopra la home scurita.
+fn impostazioni_modale(ui: &mut Ui, tl: Tela, h: &mut Home, c: &mut Config, info: &InfoHome) -> Azione {
+    let cornice = Frame::new()
+        .fill(FONDO_BARRA)
+        .stroke(Stroke::new(1.0, LINEA))
+        .corner_radius(tl.cr(10.0))
+        .inner_margin(egui::Margin::same(tl.n(22.0) as i8));
+    let mut chiudi = false;
+    let risposta = egui::Modal::new(egui::Id::unique("impostazioni"))
+        .frame(cornice)
+        .backdrop_color(Color32::from_black_alpha(160))
+        .show(ui.ctx(), |ui| {
+            let larga = tl.n(760.0).min(ui.ctx().content_rect().width() - 40.0);
+            ui.set_width(larga);
+            // Il titolo e la X.
+            let (fascia, _) = ui.allocate_exact_size(vec2(larga, tl.n(44.0)), Sense::hover());
+            let p = ui.painter().clone();
+            let icona = Rect::from_min_size(fascia.left_top(), vec2(tl.n(36.0), fascia.height()));
+            Icona::Ingranaggio.disegna(&p, icona, BIANCO);
+            testo(
+                &p,
+                fascia.left_center() + vec2(tl.n(46.0), 0.0),
+                Align2::LEFT_CENTER,
+                "SETTINGS",
+                tl.f(30.0, Peso::Grassetto),
+                BIANCO,
+            );
+            let x =
+                Rect::from_min_size(fascia.right_top() - vec2(tl.n(40.0), 0.0), vec2(tl.n(40.0), tl.n(40.0)));
+            if tasto_icona(ui, tl, x, "chiudi-impostazioni", BLU, Icona::Croce)
+                .on_hover_text("Close (Esc)")
+                .clicked()
+            {
+                chiudi = true;
+            }
+            ui.add_space(tl.n(10.0));
+            // Alta quanto il contenuto, fino a 820 punti: lo spazio sotto la finestra non conta (egui la mette al
+            // centro solo dal frame dopo, quindi `available_height` del primo frame la taglierebbe a metà).
+            let alta = tl.n(820.0).min(ui.ctx().content_rect().height() - 160.0);
+            egui::ScrollArea::vertical()
+                .id_salt("impostazioni")
+                .max_height(alta)
+                .min_scrolled_height(alta)
+                .auto_shrink([false, true])
+                .show(ui, |ui| interfaccia::impostazioni(ui, c, &info.menu))
+                .inner
+        });
+    if chiudi || risposta.should_close() {
+        h.pagina = Pagina::Home;
+    }
+    risposta.inner
 }
 
 fn attesa_storico(ui: &mut Ui) -> Azione {

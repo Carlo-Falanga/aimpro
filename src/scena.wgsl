@@ -1,5 +1,5 @@
 // La scena di aimpro: la stanza a griglia, le sfere (calcolate per pixel, senza mesh) e i rettangoli del mirino e
-// del tempo. Niente texture né buffer di profondità: la stanza è un parallelepipedo visto da dentro, ogni pixel ne
+// del tempo. Una sola texture, l'atlante delle cifre (`cifre.rs`); niente buffer di profondità: la stanza è un parallelepipedo visto da dentro, ogni pixel ne
 // vede una faccia sola, e le sfere si disegnano sopra (si toccano di rado: l'ordine delle istanze basta).
 
 // Quello che cambia a ogni frame arriva come costanti immediate (root constants di DirectX 12, 128 byte): stanno
@@ -43,6 +43,9 @@ struct Uniformi {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniformi;
+// L'atlante delle cifre in Roboto Bold (`cifre.rs`): un canale, con i mipmap.
+@group(0) @binding(1) var atlante: texture_2d<f32>;
+@group(0) @binding(2) var campionatore: sampler;
 
 // Il colore di un bersaglio dal suo stato: 0 normale, 1 guardato (il mirino ci sta sopra), 2 colpito.
 fn colore_bersaglio(stato: f32) -> vec3<f32> {
@@ -120,7 +123,13 @@ fn centro(s: Sfera) -> vec3<f32> {
     let imb = rifletti(s.moto.x + s.moto.z * dt, u.zona.x, u.zona.y);
     let bec = rifletti(s.moto.y + s.moto.w * dt, u.zona.z, u.zona.w);
     let cp = cos(bec);
-    return u.occhio.xyz + vec3<f32>(sin(imb) * cp, sin(bec), -cos(imb) * cp) * s.altro.z;
+    // Una distanza negativa: la sfera è appoggiata alla parete di fronte, a -altro.z lungo l'asse, quindi più
+    // lontana di lato (come `Regole::distanza_lungo`).
+    var distanza = s.altro.z;
+    if (distanza < 0.0) {
+        distanza = -distanza / (cos(imb) * cp);
+    }
+    return u.occhio.xyz + vec3<f32>(sin(imb) * cp, sin(bec), -cos(imb) * cp) * distanza;
 }
 
 struct UscitaSfera {
@@ -202,6 +211,8 @@ struct UscitaRett {
     @location(1) locale: vec2<f32>,
     // raggio interno, raggio esterno, tipo
     @location(2) anello: vec3<f32>,
+    // Per le cifre: dove leggere nell'atlante.
+    @location(3) uv: vec2<f32>,
 };
 
 @vertex
@@ -229,11 +240,21 @@ fn vs_rett(
     // Per l'anello: la distanza in pixel dal centro del rettangolo e i due raggi.
     o.locale = (angoli[v] - 0.5) * vec2<f32>(larghezza, rett.w);
     o.anello = vec3<f32>(anello, tipo);
+    // Una cifra (tipo 3): anello porta il bordo sinistro e destro della sua cella nell'atlante, da 0 a 1.
+    o.uv = vec2<f32>(mix(anello.x, anello.y, angoli[v].x), angoli[v].y);
     return o;
 }
 
 @fragment
 fn fs_rett(i: UscitaRett) -> @location(0) vec4<f32> {
+    // Letto sempre, fuori dai rami: textureSample vuole un flusso uniforme (le derivate per il mipmap).
+    let inchiostro = textureSample(atlante, campionatore, i.uv).r;
+    if (i.anello.z > 2.5) {
+        if (inchiostro <= 0.0) {
+            discard;
+        }
+        return i.colore * inchiostro;
+    }
     if (i.anello.z > 1.5) {
         // Anello del mirino a cerchio, con il bordo morbido largo un pixel.
         let d = length(i.locale);

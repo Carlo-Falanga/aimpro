@@ -11,6 +11,7 @@ Aim trainer nativo per Windows, a bassa latenza, di Carlo. Il contesto del proge
 | winit | 0.30.13, senza X11 e Wayland | finestra, tastiera, schermo intero esclusivo alla frequenza più alta del monitor |
 | wgpu | 30.0.2, solo backend DX12 e WGSL | DX12 è l'API nativa di Windows: swapchain flip, `Immediate` con vsync spento, frame latency 1 |
 | Raw Input di Windows | crate `windows` 0.62.2 | count grezzi del mouse, senza accelerazione né cursore, con l'istante QPC di ogni evento |
+| ab_glyph | 0.2.32 | disegna 0-9 e % di Roboto Bold una volta all'avvio, per l'atlante delle cifre del giro |
 | egui, egui-wgpu, egui-winit | 0.37.0 | solo menu, pausa, riepilogo, statistiche e pannello F3: nel frame del giro egui non gira (col pannello aperto, 4 volte al secondo) |
 | glam, bytemuck | 0.34.3, 1.25.2 | vettori e buffer per la GPU |
 | embed-resource | 3.0.12, solo alla compilazione (`build.rs`) | mette `icona/aimpro.ico` dentro l'.exe come risorsa: icona in Esplora risorse, nella barra delle applicazioni e sulla finestra |
@@ -43,7 +44,8 @@ Release compilata con `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`.
   giro va in pausa e non si disegna. Il pannello F3 si ricalcola dopo `present`, sugli ultimi 4096 campioni.
 - `grafica.rs` e `scena.wgsl`: stanza a griglia, sfere disegnate per pixel (raggio contro sfera, fino a 8 istanze in
   una draw), mirino, tempo, conto alla rovescia e punteggio dal vivo come rettangoli istanziati, riscritti solo
-  quando cambiano. I dati del frame (visuale, tempo di gioco, sfera guardata, raffica in corso, schermo: 128 byte)
+  quando cambiano. Le cifre sono in Roboto Bold (Carlo, 06/12/2026: niente sette segmenti): `cifre.rs` disegna
+  0-9 e % una volta all'avvio (ab_glyph) in un atlante R8 con i mipmap, e ogni cifra è un rettangolo che lo legge. I dati del frame (visuale, tempo di gioco, sfera guardata, raffica in corso, schermo: 128 byte)
   vanno nella lista dei comandi come costanti immediate (root constants di DX12), senza `write_buffer`. Il moto
   delle sfere lo calcola anche lo shader: ogni sfera ha un tratto (angoli e velocità di partenza, istante) e un
   istante di comparsa; il buffer delle sfere si riscrive solo quando un tratto cambia (un colpo, un cambio di
@@ -182,6 +184,7 @@ distanza_minima_gradi = 10.0      # fra le sfere e dalla sfera di prima, 0-40
 ritardo_min_ms = 0                # attesa a caso prima che una sfera nuova compaia (reazione), 0-10000
 ritardo_max_ms = 0
 vita = 1                          # colpi della raffica per abbattere una sfera, 1-60 (solo negli scenari a colpi)
+sulla_parete = false              # le sfere nascono appoggiate alla parete di fronte (ognuna alla sua distanza)
 
 [zona]                            # dove nascono le sfere, in gradi dal centro
 imbardata_gradi = 40.0            # 0-80, a destra e a sinistra
@@ -193,7 +196,22 @@ tipo = "lineare"                  # "fermo", "lineare" (rimbalza ai bordi della 
 velocita_gradi_s = 12.0           # 0-180
 cambio_min_ms = 400               # solo per "casuale": ogni quanto cambia direzione, 50-10000
 cambio_max_ms = 900
+
+[stanza]                          # se manca, la stanza di sempre: 36 x 10 m, parete a 18 m, occhio a 1,7 m
+larghezza = 12.3                  # metri, 4-60; l'occhio sta nel mezzo
+altezza = 12.3                    # 3-40
+profondita = 11.9                 # dall'occhio alla parete di fronte, 3-40
+dietro = 0.4                      # dall'occhio alla parete dietro, 0,3-40 (1 se manca)
+occhio = 6.1                      # altezza dell'occhio dal pavimento
 ```
+
+Gli scenari "1wall" (1wall6targets TE e small, Tile Frenzy, 1wall5targets_pasu, e la stanza di
+1wall2targets_smallflicks) hanno la stanza della loro mappa di KovaaK's, letta dai file `.sce` originali e portata in
+metri in proporzione: una scatola quasi cubica con l'occhio a metà altezza e la parete di fronte, dove nascono le
+sfere (Carlo, 06/12/2026: su KovaaK's cambia la stanza, non solo dove stanno i pallini). Sulla parete il punto si
+sceglie uniforme sul rettangolo della zona portato sulla parete, e la zona (con le sfere al 200%) deve stare dentro
+la parete. Una sfera che si muove resta appoggiata alla parete (la distanza si ricalcola con l'angolo, nel giro e
+nello shader).
 
 Campi sconosciuti o valori fuori dai limiti rendono il file rovinato (l'avviso dice la riga o il campo); anche una
 sfera troppo grande per la sua distanza (il raggio, al 200%, non può superare un quarto della distanza). Se la zona
@@ -224,6 +242,8 @@ preferiti. Il font è Roboto (Apache 2.0, in `font/`).
 
 - La barra in alto: logo (torna alla home), il gioco della sensibilità, STOP PLAYLIST, l'ultimo scenario giocato,
   PLAY (lo scenario scelto o quello di turno della playlist), impostazioni, STATS, la sensibilità in uso, esci.
+  Le impostazioni si aprono in una finestra al centro sopra la home scurita (Carlo, 06/12/2026), larga 760 punti
+  della tela; si chiudono con la X, con Esc o cliccando fuori.
 - Lo Sandbox Browser a sinistra: le schede AIMPRO SCENARIOS, MY SCENARIOS (quelli di `%APPDATA%\aimpro\scenari\`,
   con gli avvisi dei file saltati), AIMPRO PLAYLISTS, MY PLAYLISTS; ricerca per nome, categoria e descrizione
   (senza badare a maiuscole e accenti), ordine (categoria, titolo, preferiti); ogni riga ha stella, play, nome,
@@ -307,7 +327,7 @@ file vecchi non reggono alza `formato`.
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                      # 238 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
+cargo test                      # 243 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
 cargo run --release             # il gioco, a schermo intero (Esc pausa, F3 pannello della latenza)
 cargo run --release -- --finestra            # in una finestra normale
 cargo run --release -- --bench --secondi 15  # il banco: misura da solo ed esce, scrive misure\bench-<ora>.md

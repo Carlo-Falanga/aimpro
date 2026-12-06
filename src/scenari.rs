@@ -80,6 +80,28 @@ pub enum TipoMovimento {
     Casuale,
 }
 
+/// La stanza del giro: una scatola vista da dentro, in metri. L'occhio sta a `occhio` dal pavimento, in mezzo fra
+/// le pareti di destra e di sinistra; la parete di fronte è a `profondita`, quella dietro a `dietro`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stanza {
+    pub larghezza: f64,
+    pub altezza: f64,
+    pub profondita: f64,
+    pub dietro: f64,
+    pub occhio: f64,
+}
+
+impl Stanza {
+    /// La stanza di sempre, bassa e larga, con l'occhio all'altezza di una persona in piedi.
+    pub const STANDARD: Stanza =
+        Stanza { larghezza: 36.0, altezza: 10.0, profondita: 18.0, dietro: 18.0, occhio: 1.7 };
+
+    /// Dove sta l'occhio, nelle coordinate del mondo (pavimento a y = 0, davanti verso -z).
+    pub fn occhio_mondo(&self) -> glam::DVec3 {
+        glam::DVec3::new(0.0, self.occhio, 0.0)
+    }
+}
+
 /// Le regole di uno scenario, già convertite in radianti e millisecondi: si copiano nel giro senza allocare.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Regole {
@@ -102,6 +124,10 @@ pub struct Regole {
     pub ritardo_max_ms: f64,
     /// Colpi della raffica per abbattere una sfera; 1 = basta un clic (e niente raffica).
     pub vita: u32,
+    pub stanza: Stanza,
+    /// Le sfere nascono sulla parete di fronte, appoggiate (come nei "1wall" di KovaaK's): ognuna alla sua distanza.
+    /// Altrimenti tutte a `distanza` dall'occhio.
+    pub sulla_parete: bool,
 }
 
 impl Regole {
@@ -119,6 +145,19 @@ impl Regole {
         self.raggio *= p.dimensione;
         self.velocita *= p.velocita;
         self
+    }
+
+    /// Metri dall'occhio al centro di una sfera nella direzione `d`: sempre `distanza`, o sulla parete un raggio
+    /// davanti alla parete di fronte (anche mentre la sfera si muove: resta appoggiata).
+    pub fn distanza_lungo(&self, d: glam::DVec3) -> f64 {
+        if self.sulla_parete { (self.stanza.profondita - self.raggio) / -d.z } else { self.distanza }
+    }
+
+    /// Il valore per lo shader (`altro.z` di una sfera): la distanza o, per le sfere sulla parete, meno la distanza
+    /// della parete (meno il raggio), che lo shader divide per il coseno dell'angolo dal davanti, come
+    /// `distanza_lungo`.
+    pub fn distanza_shader(&self) -> f64 {
+        if self.sulla_parete { -(self.stanza.profondita - self.raggio) } else { self.distanza }
     }
 
     /// I parametri che contano davvero per questo scenario: con le sfere ferme la velocità non cambia niente, quindi
@@ -259,6 +298,23 @@ struct File {
     zona: FileZona,
     #[serde(default)]
     movimento: FileMovimento,
+    #[serde(default)]
+    stanza: Option<FileStanza>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileStanza {
+    larghezza: f64,
+    altezza: f64,
+    profondita: f64,
+    #[serde(default = "un_metro")]
+    dietro: f64,
+    occhio: f64,
+}
+
+fn un_metro() -> f64 {
+    1.0
 }
 
 fn trenta() -> f64 {
@@ -281,6 +337,8 @@ struct FileBersagli {
     ritardo_max_ms: f64,
     #[serde(default = "uno")]
     vita: u32,
+    #[serde(default)]
+    sulla_parete: bool,
 }
 
 fn uno() -> u32 {
@@ -366,11 +424,40 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
     }
     fra("bersagli.raggio", f.bersagli.raggio, 0.05, 2.0)?;
     fra("bersagli.distanza", f.bersagli.distanza, 3.0, 16.0)?;
-    // Anche con la dimensione al massimo la sfera resta piccola rispetto alla distanza: l'occhio non le entra dentro.
-    if f.bersagli.raggio * LIMITI_PARAMETRO.1 > f.bersagli.distanza / 4.0 {
+    let stanza = match &f.stanza {
+        None => Stanza::STANDARD,
+        Some(s) => {
+            fra("stanza.larghezza", s.larghezza, 4.0, 60.0)?;
+            fra("stanza.altezza", s.altezza, 3.0, 40.0)?;
+            fra("stanza.profondita", s.profondita, 3.0, 40.0)?;
+            fra("stanza.dietro", s.dietro, 0.3, 40.0)?;
+            fra("stanza.occhio", s.occhio, 0.5, s.altezza - 0.5)?;
+            Stanza {
+                larghezza: s.larghezza,
+                altezza: s.altezza,
+                profondita: s.profondita,
+                dietro: s.dietro,
+                occhio: s.occhio,
+            }
+        }
+    };
+    // Sulla parete la distanza vera è quella della parete; altrimenti quella scritta, che deve stare nella stanza.
+    let lontano = if f.bersagli.sulla_parete { stanza.profondita } else { f.bersagli.distanza };
+    // Solo coi file che hanno la loro stanza: quelli di prima, nella stanza di sempre, si leggono come prima.
+    if f.stanza.is_some()
+        && !f.bersagli.sulla_parete
+        && f.bersagli.distanza + f.bersagli.raggio * LIMITI_PARAMETRO.1 > stanza.profondita
+    {
         return Err(format!(
-            "bersagli.raggio = {} troppo grande per distanza = {}: al più un ottavo della distanza",
-            f.bersagli.raggio, f.bersagli.distanza
+            "bersagli.distanza = {} oltre la parete di fronte (stanza.profondita = {})",
+            f.bersagli.distanza, stanza.profondita
+        ));
+    }
+    // Anche con la dimensione al massimo la sfera resta piccola rispetto alla distanza: l'occhio non le entra dentro.
+    if f.bersagli.raggio * LIMITI_PARAMETRO.1 > lontano / 4.0 {
+        return Err(format!(
+            "bersagli.raggio = {} troppo grande per distanza = {lontano}: al più un ottavo della distanza",
+            f.bersagli.raggio
         ));
     }
     fra("bersagli.distanza_minima_gradi", f.bersagli.distanza_minima_gradi, 0.0, 40.0)?;
@@ -387,6 +474,24 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
     fra("zona.imbardata_gradi", f.zona.imbardata_gradi, 0.0, 80.0)?;
     fra("zona.beccheggio_min_gradi", f.zona.beccheggio_min_gradi, -45.0, 45.0)?;
     fra("zona.beccheggio_max_gradi", f.zona.beccheggio_max_gradi, f.zona.beccheggio_min_gradi, 45.0)?;
+    if f.bersagli.sulla_parete {
+        // La zona, portata sulla parete, deve starci dentro con le sfere intere (anche al 200%).
+        let d = stanza.profondita;
+        let r = f.bersagli.raggio * LIMITI_PARAMETRO.1;
+        let lato = d * f.zona.imbardata_gradi.to_radians().tan() + r;
+        // Una sfera che si muove può arrivare nell'angolo della zona (imbardata e beccheggio massimi insieme): lì,
+        // appoggiata alla parete, sta più in alto o più in basso di 1/cos(imbardata). Ferma nasce dentro il rettangolo.
+        let angolo = if f.movimento.tipo == TipoMovimento::Fermo {
+            1.0
+        } else {
+            f.zona.imbardata_gradi.to_radians().cos()
+        };
+        let su = stanza.occhio + d * f.zona.beccheggio_max_gradi.to_radians().tan() / angolo + r;
+        let giu = stanza.occhio + d * f.zona.beccheggio_min_gradi.to_radians().tan() / angolo - r;
+        if lato > stanza.larghezza / 2.0 || su > stanza.altezza || giu < 0.0 {
+            return Err("la zona, sulla parete, esce dalla stanza: stringila o allarga la stanza".into());
+        }
+    }
     let m = &f.movimento;
     match m.tipo {
         TipoMovimento::Fermo => {}
@@ -415,6 +520,8 @@ pub fn leggi(testo: &str) -> Result<Scenario, String> {
         ritardo_min_ms: f.bersagli.ritardo_min_ms,
         ritardo_max_ms: f.bersagli.ritardo_max_ms,
         vita: f.bersagli.vita,
+        stanza,
+        sulla_parete: f.bersagli.sulla_parete,
     };
     Ok(Scenario {
         id: id.to_string(),
@@ -637,6 +744,62 @@ beccheggio_max_gradi = 10
         assert_eq!(s.regole.durata_ms, 30_000.0, "30 secondi di standard");
         assert_eq!(s.regole.distanza, 12.0);
         assert_eq!(s.regole.movimento, TipoMovimento::Fermo);
+    }
+
+    #[test]
+    fn senza_stanza_resta_quella_di_sempre_e_una_stanza_si_legge() {
+        let s = leggi(MIO).unwrap();
+        assert_eq!(s.regole.stanza, Stanza::STANDARD);
+        assert!(!s.regole.sulla_parete);
+        let stanza = "
+[stanza]
+larghezza = 12
+altezza = 12
+profondita = 14
+occhio = 6
+";
+        let s = leggi(&format!("{MIO}{stanza}")).unwrap();
+        assert_eq!(
+            s.regole.stanza,
+            Stanza { larghezza: 12.0, altezza: 12.0, profondita: 14.0, dietro: 1.0, occhio: 6.0 }
+        );
+        // L'occhio deve stare nella stanza.
+        let fuori = stanza.replace("occhio = 6", "occhio = 12");
+        assert!(leggi(&format!("{MIO}{fuori}")).unwrap_err().contains("stanza.occhio"));
+        // Le sfere a 12 m (la distanza se manca) non stanno in una stanza profonda 11 m.
+        let corta = format!("{MIO}{stanza}").replace("profondita = 14", "profondita = 11");
+        assert!(leggi(&corta).unwrap_err().contains("oltre la parete"));
+        // Un file di prima, senza stanza, con le sfere lontane e grandi: si legge come prima.
+        let lontana = MIO.replace(
+            "raggio = 0.5",
+            "raggio = 1.5
+distanza = 16",
+        );
+        assert!(leggi(&lontana).is_ok());
+    }
+
+    #[test]
+    fn sulla_parete_la_zona_deve_stare_sulla_parete() {
+        let stanza = "
+[stanza]
+larghezza = 12
+altezza = 12
+profondita = 11
+occhio = 6
+";
+        let base = format!("{MIO}{stanza}").replace(
+            "raggio = 0.5",
+            "raggio = 0.3
+sulla_parete = true",
+        );
+        assert!(leggi(&base).unwrap().regole.sulla_parete);
+        // 40 gradi a destra e a sinistra, a 11 m, sono più di 9 m: fuori da una parete larga 12.
+        let larga = base.replace("imbardata_gradi = 20", "imbardata_gradi = 40");
+        assert!(leggi(&larga).unwrap_err().contains("esce dalla stanza"));
+        // Tutti gli scenari "1wall" di aimpro stanno nella loro stanza (lo controlla già la lettura).
+        let s = di_aimpro();
+        let muri = s.iter().filter(|x| x.regole.sulla_parete).count();
+        assert_eq!(muri, 4, "1wall6targets TE e small, Tile Frenzy, 1wall5targets_pasu");
     }
 
     #[test]

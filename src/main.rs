@@ -14,6 +14,7 @@ mod app;
 mod aspetto;
 mod banco;
 mod camera;
+mod cifre;
 mod config;
 mod giro;
 mod grafica;

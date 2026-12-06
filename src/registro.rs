@@ -92,6 +92,7 @@ impl Registro {
 
     /// A giro appena iniziato, con la visuale di partenza `d`.
     pub fn inizia(&mut self, g: &Giro, d: DVec3) {
+        self.occhio = g.occhio();
         self.bersagli.clear();
         self.persi = 0;
         self.precedente = d;
