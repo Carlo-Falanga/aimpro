@@ -20,6 +20,7 @@ use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 use crate::aspetto::{self, ColoriBersaglio, Tema};
+use crate::cifre::{self, Cifre};
 use crate::mirino::{self, Mirino};
 pub use crate::scenari::MAX_SFERE;
 use crate::scenari::Stanza;
@@ -129,12 +130,6 @@ pub struct StratoEgui<'a> {
     pub nuove: bool,
 }
 
-// Segmenti accesi per cifra: a b c d e f g
-const SEGMENTI: [u8; 10] = [
-    0b1111110, 0b0110000, 0b1101101, 0b1111001, 0b0110011, 0b1011011, 0b1011111, 0b1110000, 0b1111111,
-    0b1111011,
-];
-
 pub struct Grafica {
     pub surface: wgpu::Surface<'static>,
     pub device: wgpu::Device,
@@ -163,6 +158,8 @@ pub struct Grafica {
     mirino: Mirino,
     colori: ColoriBersaglio,
     tema: Tema,
+    /// Le misure delle celle dell'atlante delle cifre (i pixel sono già in scheda video).
+    cifre: Cifre,
 }
 
 /// Una faccia della stanza: i quattro angoli e la normale verso l'interno.
@@ -270,16 +267,70 @@ impl Grafica {
         let modulo = device.create_shader_module(wgpu::include_wgsl!("scena.wgsl"));
         let layout_gruppo = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("uniformi"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        // L'atlante delle cifre: preparato una volta, caricato con tutti i mipmap, poi i pixel si buttano.
+        let mut cifre = Cifre::prepara();
+        let texture_cifre = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cifre"),
+            size: wgpu::Extent3d { width: cifre.larghezza, height: cifre.altezza, depth_or_array_layers: 1 },
+            mip_level_count: cifre.livelli.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (livello, pixel) in cifre.livelli.iter().enumerate() {
+            let w = (cifre.larghezza >> livello).max(1);
+            let h = (cifre.altezza >> livello).max(1);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture_cifre,
+                    mip_level: livello as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                pixel,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+        cifre.livelli = Vec::new();
+        let vista_cifre = texture_cifre.create_view(&wgpu::TextureViewDescriptor::default());
+        let campionatore = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("cifre"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scena"),
@@ -295,7 +346,14 @@ impl Grafica {
         let gruppo = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("uniformi"),
             layout: &layout_gruppo,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: b_uniformi.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: b_uniformi.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&vista_cifre),
+                },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&campionatore) },
+            ],
         });
 
         let pipeline = |nome: &str,
@@ -399,6 +457,7 @@ impl Grafica {
             mirino: Mirino::default(),
             colori: ColoriBersaglio::default(),
             tema: Tema::Grafite,
+            cifre,
         })
     }
 
@@ -615,19 +674,18 @@ impl Grafica {
             }
         }
         if let Some(sec) = secondi {
-            // Il tempo in alto, a sette segmenti, e la barra che si accorcia.
+            // Il tempo in alto, centrato (sempre due cifre sotto i 100 secondi), e la barra che si accorcia.
             let ch = (30.0 * s).round();
-            let cw = (17.0 * s).round();
-            let t = (4.0 * s).round().max(2.0);
-            let spazio = (7.0 * s).round();
             let y = (22.0 * s).round();
-            if sec >= 100 {
-                // Gli scenari dei file possono durare fino a 300 secondi: tre cifre, centrate.
-                let largo = 3.0 * cw + 2.0 * (6.0 * s).round();
-                self.numero(sec, (cx - largo / 2.0).round(), y, cw, ch, t, self.tema.colori().testo);
+            let quante = if sec >= 100 { 3.0 } else { 2.0 };
+            let largo = quante * self.cifre.avanzo(0, ch);
+            let x = (cx - largo / 2.0).round();
+            let colore = self.tema.colori().testo;
+            if sec < 10 {
+                let x = self.glifo(0, x, y, ch, colore);
+                self.glifo(sec as usize, x, y, ch, colore);
             } else {
-                self.cifra(sec / 10, (cx - cw - spazio / 2.0).round(), y, cw, ch, t);
-                self.cifra(sec % 10, (cx + spazio / 2.0).round(), y, cw, ch, t);
+                self.numero(sec, x, y, ch, colore);
             }
             let lb = (220.0 * s).round();
             let hb = (3.0 * s).round().max(2.0);
@@ -641,80 +699,55 @@ impl Grafica {
         if let Some(n) = conto {
             // Il conto alla rovescia: una cifra grande sopra il mirino.
             let ch = (120.0 * s).round();
-            let cw = (68.0 * s).round();
-            let t = (14.0 * s).round().max(4.0);
-            self.cifra(n % 10, (cx - cw / 2.0).round(), (cy - ch - 60.0 * s).round(), cw, ch, t);
+            let cw = self.cifre.avanzo((n % 10) as usize, ch);
+            let colore = self.tema.colori().testo;
+            self.glifo((n % 10) as usize, (cx - cw / 2.0).round(), (cy - ch - 60.0 * s).round(), ch, colore);
         }
         if let Some((punti, precisione)) = dal_vivo {
             // In alto a sinistra: il punteggio grande e, sotto, la precisione in percento più piccola, in arancio.
             let x = (28.0 * s).round();
             let y = (22.0 * s).round();
-            let (ch, cw, t) = ((30.0 * s).round(), (17.0 * s).round(), (4.0 * s).round().max(2.0));
-            self.numero(punti, x, y, cw, ch, t, self.tema.colori().testo);
+            let ch = (30.0 * s).round();
+            self.numero(punti, x, y, ch, self.tema.colori().testo);
             if let Some(p) = precisione {
-                let (ph, pw, pt) = ((18.0 * s).round(), (10.0 * s).round(), (3.0 * s).round().max(2.0));
+                let ph = (18.0 * s).round();
                 let yp = y + ch + (10.0 * s).round();
-                let fine = self.numero(p, x, yp, pw, ph, pt, self.tema.colori().accento);
-                // Il segno di percento: due quadratini e, fra loro, una diagonale a gradini.
-                let arancio = self.tema.colori().accento;
-                let q = pt + 1.0;
-                let xs = fine + (5.0 * s).round();
-                let lw = pw + 2.0 * q;
-                self.aggiungi(xs, yp, q, q, arancio, 0.0);
-                self.aggiungi(xs + lw - q, yp + ph - q, q, q, arancio, 0.0);
-                for i in 0..5 {
-                    let f = i as f32 / 4.0;
-                    let x = (xs + f * (lw - pt)).round();
-                    let y = (yp + ph - pt - f * (ph - pt)).round();
-                    self.aggiungi(x, y, pt, pt, arancio, 0.0);
-                }
+                let accento = self.tema.colori().accento;
+                let fine = self.numero(p, x, yp, ph, accento);
+                self.glifo(cifre::PERCENTO, fine, yp, ph, accento);
             }
         }
     }
 
-    /// Un numero intero (al massimo 3 cifre, senza zeri davanti) da `x` verso destra; dice dove finisce.
-    #[allow(clippy::too_many_arguments)]
-    fn numero(&mut self, n: u32, x: f32, y: f32, w: f32, h: f32, t: f32, colore: [f32; 4]) -> f32 {
-        let n = n.min(999);
-        let cifre = if n >= 100 {
-            3
-        } else if n >= 10 {
-            2
-        } else {
-            1
-        };
-        let passo = w + (6.0 * self.scala).round();
-        let mut resto = n;
-        for i in (0..cifre).rev() {
-            self.cifra_colore(resto % 10, x + i as f32 * passo, y, w, h, t, colore);
-            resto /= 10;
+    /// Un numero intero (al massimo 3 cifre, senza zeri davanti) da `x` verso destra, con le cifre alte `h` pixel
+    /// a partire da `y`; dice dove finisce.
+    fn numero(&mut self, n: u32, x: f32, y: f32, h: f32, colore: [f32; 4]) -> f32 {
+        let mut c = [0usize; 3];
+        let quante = cifre::cifre_di(n, &mut c);
+        let mut x = x;
+        for &i in &c[..quante] {
+            x = self.glifo(i, x, y, h, colore);
         }
-        x + cifre as f32 * passo - (6.0 * self.scala).round()
+        x
     }
 
-    fn cifra(&mut self, n: u32, x: f32, y: f32, w: f32, h: f32, t: f32) {
-        self.cifra_colore(n, x, y, w, h, t, self.tema.colori().testo);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn cifra_colore(&mut self, n: u32, x: f32, y: f32, w: f32, h: f32, t: f32, c: [f32; 4]) {
-        let m = SEGMENTI[n as usize % 10];
-        let meta = h / 2.0;
-        let lato = meta - 1.5 * t;
-        let segmenti = [
-            (0b1000000, x + t, y, w - 2.0 * t, t),
-            (0b0100000, x + w - t, y + t, t, lato),
-            (0b0010000, x + w - t, y + meta + 0.5 * t, t, lato),
-            (0b0001000, x + t, y + h - t, w - 2.0 * t, t),
-            (0b0000100, x, y + meta + 0.5 * t, t, lato),
-            (0b0000010, x, y + t, t, lato),
-            (0b0000001, x + t, y + meta - 0.5 * t, w - 2.0 * t, t),
-        ];
-        for (bit, sx, sy, sw, sh) in segmenti {
-            if m & bit != 0 {
-                self.aggiungi(sx, sy, sw, sh, c, 0.0);
-            }
+    /// Il carattere `i` dell'atlante con la cima delle cifre a `y` e alte `h` pixel; dice dove inizia il prossimo.
+    fn glifo(&mut self, i: usize, x: f32, y: f32, h: f32, colore: [f32; 4]) -> f32 {
+        let c = &self.cifre;
+        let k = h / c.altezza_cifra;
+        let cella = c.celle[i];
+        let margine = cifre::MARGINE as f32;
+        let (u0, u1) =
+            (cella.x as f32 / c.larghezza as f32, (cella.x + cella.larghezza) as f32 / c.larghezza as f32);
+        let qx = x - margine * k;
+        let qy = y - (c.base - c.altezza_cifra) * k;
+        let avanti = x + cella.avanzo * k;
+        let (qw, qh) = (cella.larghezza as f32 * k, c.altezza as f32 * k);
+        if self.n_rett < MAX_RETT {
+            self.rett[self.n_rett] = Rett { xywh: [qx, qy, qw, qh], colore, tipo: 3.0, anello: [u0, u1] };
+            self.n_rett += 1;
         }
+        avanti
     }
 }
 

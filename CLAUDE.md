@@ -11,6 +11,7 @@ Aim trainer nativo per Windows, a bassa latenza, di Carlo. Il contesto del proge
 | winit | 0.30.13, senza X11 e Wayland | finestra, tastiera, schermo intero esclusivo alla frequenza più alta del monitor |
 | wgpu | 30.0.2, solo backend DX12 e WGSL | DX12 è l'API nativa di Windows: swapchain flip, `Immediate` con vsync spento, frame latency 1 |
 | Raw Input di Windows | crate `windows` 0.62.2 | count grezzi del mouse, senza accelerazione né cursore, con l'istante QPC di ogni evento |
+| ab_glyph | 0.2.32 | disegna 0-9 e % di Roboto Bold una volta all'avvio, per l'atlante delle cifre del giro |
 | egui, egui-wgpu, egui-winit | 0.37.0 | solo menu, pausa, riepilogo, statistiche e pannello F3: nel frame del giro egui non gira (col pannello aperto, 4 volte al secondo) |
 | glam, bytemuck | 0.34.3, 1.25.2 | vettori e buffer per la GPU |
 | embed-resource | 3.0.12, solo alla compilazione (`build.rs`) | mette `icona/aimpro.ico` dentro l'.exe come risorsa: icona in Esplora risorse, nella barra delle applicazioni e sulla finestra |
@@ -43,7 +44,8 @@ Release compilata con `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`.
   giro va in pausa e non si disegna. Il pannello F3 si ricalcola dopo `present`, sugli ultimi 4096 campioni.
 - `grafica.rs` e `scena.wgsl`: stanza a griglia, sfere disegnate per pixel (raggio contro sfera, fino a 8 istanze in
   una draw), mirino, tempo, conto alla rovescia e punteggio dal vivo come rettangoli istanziati, riscritti solo
-  quando cambiano. I dati del frame (visuale, tempo di gioco, sfera guardata, raffica in corso, schermo: 128 byte)
+  quando cambiano. Le cifre sono in Roboto Bold (Carlo, 06/12/2026: niente sette segmenti): `cifre.rs` disegna
+  0-9 e % una volta all'avvio (ab_glyph) in un atlante R8 con i mipmap, e ogni cifra è un rettangolo che lo legge. I dati del frame (visuale, tempo di gioco, sfera guardata, raffica in corso, schermo: 128 byte)
   vanno nella lista dei comandi come costanti immediate (root constants di DX12), senza `write_buffer`. Il moto
   delle sfere lo calcola anche lo shader: ogni sfera ha un tratto (angoli e velocità di partenza, istante) e un
   istante di comparsa; il buffer delle sfere si riscrive solo quando un tratto cambia (un colpo, un cambio di
@@ -325,7 +327,7 @@ file vecchi non reggono alza `formato`.
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                      # 238 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
+cargo test                      # 243 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
 cargo run --release             # il gioco, a schermo intero (Esc pausa, F3 pannello della latenza)
 cargo run --release -- --finestra            # in una finestra normale
 cargo run --release -- --bench --secondi 15  # il banco: misura da solo ed esce, scrive misure\bench-<ora>.md

@@ -7,6 +7,7 @@ description = "Aim trainer nativo per Windows a bassa latenza"
 publish = false
 
 [dependencies]
+ab_glyph = "0.2.32"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 # Solo quello che serve su Windows: wgpu con il solo DX12, winit senza X11 e Wayland, egui senza appunti e link.
 egui = { version = "0.37.0", features = ["default_fonts"] }
