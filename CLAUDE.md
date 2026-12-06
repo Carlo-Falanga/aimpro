@@ -80,9 +80,11 @@ Release compilata con `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`.
   ogni giro o ogni N secondi di gioco, col valore usato nel riepilogo (il banco non la usa).
   La durata di ogni giro è nelle impostazioni, 60 secondi di base, per tutti gli scenari (Carlo, 06/12/2026: "di
   base lo portiamo a 60, poi se uno vuole dalle impostazioni se lo mette come vuole"; prima lo standard era 30 s).
-  Record e statistiche sono per id di scenario, e il record si confronta solo fra giri della stessa durata. Ogni clic si valuta con la visuale e con le posizioni
+  Record e statistiche sono per id di scenario; il record, la colonna Best e la classifica coi soli giri standard
+  confrontano solo giri della stessa durata (la pagina Statistiche mostra tutte le durate). Ogni clic si valuta con la visuale e con le posizioni
   delle sfere del suo istante; il tracking somma il tempo con il mirino su una sfera e il tasto sinistro giù, fra un
-  evento del tasto e l'altro e a ogni frame. Nel tracking e negli scenari coi bersagli con vita il tasto tenuto
+  evento del tasto e l'altro e a ogni frame (negli scenari di KovaaK's con l'arma semiautomatica anche senza
+  premere, come il punteggio a tempo di KovaaK's). Nel tracking e negli scenari coi bersagli con vita il tasto tenuto
   giù spara a raffica, 15 colpi al secondo (`RAFFICA_MS`), anche cliccando: un bersaglio con vita N cade al colpo
   N, e un colpo fuori è un errore (non nel tracking, dove i colpi servono solo al suono).
 - `home.rs`: la home copiata da quella di KovaaK's (sezione "La home" qui sotto), con Statistiche e Impostazioni
@@ -160,8 +162,9 @@ Clicking Dodgy), Smooth Tracking (SmoothBot, Thin Gauntlet, Smoothsphere, Close 
 1wall6targets sono più alti che larghi, come su KovaaK's. Gli scenari di prima stanno in `scenari/prove/` e li
 usano solo i test.
 
-Uno scenario è un file TOML. Per aggiungerne uno basta metterlo in `%APPDATA%\aimpro\scenari\` (al più 200 file
-`.toml`, letti all'avvio in ordine di nome): compare nella libreria, nella sua categoria. Un file rovinato o con un
+Uno scenario è un file TOML. Per aggiungerne uno basta metterlo in `%APPDATA%\aimpro\scenari\` o nella sua
+sottocartella `kovaaks\` (al più 3000 file `.toml`, letti in ordine di nome in un thread mentre parte la grafica:
+misurati 246 file in 22 ms): compare in MY SCENARIOS, nella sua categoria. Un file rovinato o con un
 id già usato si salta, e la home lo dice in una riga con il nome del file e il motivo (al più 3 righe e il numero
 degli altri); non blocca niente.
 
@@ -223,7 +226,7 @@ il tasto sinistro premuto (scelta di Carlo, 25/11/2026). Con un'attesa di compar
 quello dalla comparsa al colpo.
 
 In fondo allo Sandbox Browser si cambiano dimensione e velocità dei bersagli prima di giocare (50-200%, uguali per
-tutti gli scenari): con parametri diversi dal 100% il giro si salva ma non fa record, e riepilogo e home lo
+tutti gli scenari di aimpro; gli scenari di KovaaK's si giocano come sono e restano standard): con parametri diversi dal 100% il giro si salva ma non fa record, e riepilogo e home lo
 dicono (scelta di Carlo, 25/11/2026). Negli scenari con le sfere ferme la velocità non conta: il giro resta standard.
 
 Il giro parte con un conto alla rovescia di 3 secondi (le sfere non ci sono ancora), che si salta con un clic o con
@@ -233,6 +236,76 @@ riepilogo (il giro interrotto non si salva). Riprendi e Rigioca rispondono solo 
 sinistro tenuto giù conta solo dopo averlo rilasciato e ripremuto: il Raw Input dice quando si preme, non se è
 già giù. Punteggio e precisione dal vivo stanno in alto a sinistra (nel tracking la percentuale del tempo giocato
 finora); si spengono in Impostazioni.
+
+### Gli scenari di KovaaK's (`motore = "kovaaks"`, dal 06/12/2026)
+
+Carlo, 06/12/2026: gli scenari della classifica di Voltaic e i più giocati di KovaaK's, "senza appesantire il
+gioco". Un secondo motore gioca i bersagli come li descrive KovaaK's, in metri (1 unità = 0,005 m):
+
+- `bersagli.rs`: il moto di un corpo è a tratti analitici (velocità che va verso quella voluta con accelerazione
+  costante, parabola in verticale), con gli eventi di KovaaK's: cambio di strafe a tempi casuali, avanti e indietro
+  nella fascia di distanza, pause, salti, atterraggi, pareti. Fra un evento e l'altro la posizione è una formula
+  del tempo, uguale sulla CPU e nello shader (`piedi` in `scena.wgsl`): nel frame del giro non si alloca niente.
+  Forme: ellissoide (sfera), cilindro, scatola, con la testa (una sfera) se c'è.
+- `kovaaks.rs` e `giro_kovaaks.rs`: fino a 8 profili e 16 corpi, rotazioni, vite, rigenerazione, ricomparsa, arma
+  con danno, cadenza, raffica, colpi per clic, caricatore e ricarica; punti per uccisione, per danno e per secondo,
+  per la precisione se lo scenario lo chiede. Il punteggio si mostra in punti al decimo.
+- `convertitore.rs`: `aimpro --converti <cartella dei .sce> <cartella di uscita>` scrive uno scenario per ogni
+  `.sce` che si può giocare e `rapporto.md` coi saltati e le approssimazioni. Legge la mappa a brush e quella JSON
+  dell'editor nuovo; la stanza è il guscio della mappa visto dall'occhio e contiene sempre i punti dei bersagli.
+  Si saltano armi a proiettili o a carica, punti per distanza, punti persi quando si è colpiti, più di 16 bersagli
+  insieme. Sui 262 `.sce` di prova del 06/12/2026: 220 convertiti, 42 saltati. Una .rot ripetuta in `AddedBots` dà
+  tanti bersagli in campo quante sono le ripetizioni; i moltiplicatori di efficienza del punteggio non ci sono
+  (il rapporto lo dice).
+- Dedotto, non misurato: la velocità di un bersaglio è il minimo fra MaxSpeed e Acceleration/Friction (il movimento
+  di KovaaK's è in stile Quake, l'attrito a terra frena in proporzione); lo "Spheroid" è una sfera di raggio
+  MainBBRadius; un bersaglio col jetpack vola a quota fissa.
+- I file di KovaaK's non vanno nel repo (sono di altri autori): li scarica e li converte chi gioca, nella sua
+  `%APPDATA%\aimpro\scenari\kovaaks\`. Nel repo c'è solo `scenari/prove/kovaaks-smoothbot.toml`, scritto a mano,
+  che usano i test e il banco.
+
+```toml
+formato = 2
+motore = "kovaaks"
+id = "k-smoothbot"                # al più 100 caratteri; nome e descrizione al più 100 e 400
+nome = "SmoothBot"
+categoria = "smooth-tracking"
+durata_s = 60.0
+
+[stanza]                          # 4-200 m di lato, 3-100 di altezza; lato = centro della stanza a destra
+larghezza = 51.2                  # dell'occhio (0 se manca)
+altezza = 35.2
+profondita = 25.6
+dietro = 25.6
+occhio = 1.1
+
+[arma]
+danno = 6.0
+intervallo_s = 0.046
+automatica = true                 # col tasto tenuto giù
+caricatore = 0                    # 0 = infinito; ricarica_s, colpi_per_clic, margine (metri attorno al raggio)
+
+[punti]
+per_danno = 1.0                   # per_uccisione, per_secondo, per_colpo, per_errore (tolti per colpo a vuoto)
+per_precisione = true
+
+[giro]
+invincibili = false               # rotazione (con in_campo bersagli insieme e a_caso), vite (0 = infinite),
+                                  # tempo (la scala del tempo dei bersagli)
+
+[comparsa]
+punti = [[0.0, 0.0, -24.0]]       # fino a 16 punti, oppure min = [...] e max = [...] (un parallelepipedo)
+
+[[profilo]]                       # fino a 8; numero = quanti corpi in campo
+forma = "cilindro"                # ellissoide, cilindro, scatola; testa, testa_su per la testa
+altezza = 2.0
+raggio = 0.36
+vita = 300.0
+velocita = 7.5                    # m/s; accelerazione, controllo_in_aria, gravita, salto, rimbalzo, mult_lato
+lato = true                       # strafe; avanti, lato_min_s/max_s, mult_sinistra/destra, avanti_min_s/max_s,
+distanza_min = 4.0                # pausa_min_s/max_s, salto_prob, salto_min_s/max_s
+distanza_max = 17.5
+```
 
 ## La home
 
@@ -328,11 +401,12 @@ file vecchi non reggono alza `formato`.
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                      # 243 test: scenari, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
+cargo test                      # 271 test: scenari, bersagli in metri e convertitore, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
 cargo run --release             # il gioco, a schermo intero (Esc pausa, F3 pannello della latenza)
 cargo run --release -- --finestra            # in una finestra normale
 cargo run --release -- --bench --secondi 15  # il banco: misura da solo ed esce, scrive misure\bench-<ora>.md
 cargo run --release -- --avvio avvio.csv     # misura un avvio: esce al primo frame del menu, aggiunge una riga al CSV
+cargo run --release -- --converti <sce> <uscita>  # converte i .sce di KovaaK's ed esce (rapporto.md coi saltati)
 ```
 
 Il banco prende lo schermo intero per circa due minuti e simula il mouse con `SendInput` solo quando aimpro è in
