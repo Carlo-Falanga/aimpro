@@ -240,6 +240,8 @@ preferiti. Il font è Roboto (Apache 2.0, in `font/`).
 
 - La barra in alto: logo (torna alla home), il gioco della sensibilità, STOP PLAYLIST, l'ultimo scenario giocato,
   PLAY (lo scenario scelto o quello di turno della playlist), impostazioni, STATS, la sensibilità in uso, esci.
+  Le impostazioni si aprono in una finestra al centro sopra la home scurita (Carlo, 06/12/2026), larga 760 punti
+  della tela; si chiudono con la X, con Esc o cliccando fuori.
 - Lo Sandbox Browser a sinistra: le schede AIMPRO SCENARIOS, MY SCENARIOS (quelli di `%APPDATA%\aimpro\scenari\`,
   con gli avvisi dei file saltati), AIMPRO PLAYLISTS, MY PLAYLISTS; ricerca per nome, categoria e descrizione
   (senza badare a maiuscole e accenti), ordine (categoria, titolo, preferiti); ogni riga ha stella, play, nome,

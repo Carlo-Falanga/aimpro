@@ -1220,6 +1220,11 @@ impl ApplicationHandler for App {
                             self.vista.dettaglio = None;
                             self.ridisegna();
                         }
+                        // Esc chiude la finestra delle impostazioni.
+                        Stato::Menu if self.home.pagina == Pagina::Impostazioni => {
+                            self.home.pagina = Pagina::Home;
+                            self.ridisegna();
+                        }
                         _ => {}
                     },
                     // R ricomincia lo stesso scenario da capo, dal giro, dalla pausa o dal riepilogo.
