@@ -368,6 +368,18 @@ fn tocca_corpo(c: Corpo, piedi: vec3<f32>, rd: vec3<f32>, n: ptr<function, vec3<
         }
     } else if (c.d.x < 1.5) {
         t = tocca_cilindro(o, rd, r, altezza * 0.5, n);
+    } else if (c.d.x > 2.5) {
+        // Capsula: cilindro e due sfere coi centri a ±h; vince il primo in cui si entra.
+        let h = max(altezza * 0.5 - r, 0.0);
+        t = tocca_cilindro(o, rd, r, h, n);
+        for (var i = 0; i < 2; i++) {
+            let oc = o - vec3<f32>(0.0, select(-h, h, i == 0), 0.0);
+            let ts = tocca_sfera(oc, rd, r);
+            if (ts >= 0.0 && (t < 0.0 || ts < t)) {
+                t = ts;
+                *n = normalize(oc + rd * ts);
+            }
+        }
     } else {
         t = tocca_scatola(o, rd, vec3<f32>(r, altezza * 0.5, r), n);
     }

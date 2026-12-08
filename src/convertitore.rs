@@ -523,13 +523,24 @@ pub fn converti(testo: &str, nome_file: &str) -> Result<Convertito, String> {
         let forma = match car.s("MainBBType") {
             "Cuboid" => "scatola",
             "Spheroid" => "ellissoide",
-            _ => "cilindro",
+            // "Cylindrical" è la capsula di Unreal: alta MainBBHeight in tutto, con le estremità tonde (ww4t e
+            // ww6t: alta 100 e raggio 50, nel gioco una sfera).
+            _ => "capsula",
         };
+        let modello = car.s("CharacterModel");
+        if !modello.is_empty() && !modello.eq_ignore_ascii_case("None") {
+            note.push(format!(
+                "{nome_bot}: in KovaaK's ha la figura di un personaggio ({modello}), qui la sua sagoma"
+            ));
+        }
         let raggio_c = (car.f("MainBBRadius") * k).clamp(0.02, 10.0);
         // Lo "Spheroid" di KovaaK's è una sfera di raggio MainBBRadius: i bersagli di VT Multiclick (Height 91,
         // Radius 14) nel gioco sono palline, non ellissoidi alti sei volte la larghezza.
         let altezza_c = if forma == "ellissoide" {
             (2.0 * raggio_c).max(0.05)
+        } else if forma == "capsula" {
+            // Come Unreal: la capsula non è mai più bassa del suo diametro (poggia sui piedi anche così).
+            (car.f("MainBBHeight") * k).clamp(2.0 * raggio_c, 20.0_f64.max(2.0 * raggio_c))
         } else {
             (car.f("MainBBHeight") * k).clamp(0.05, 20.0)
         };

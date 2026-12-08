@@ -247,7 +247,7 @@ gioco". Un secondo motore gioca i bersagli come li descrive KovaaK's, in metri (
   costante, parabola in verticale), con gli eventi di KovaaK's: cambio di strafe a tempi casuali, avanti e indietro
   nella fascia di distanza, pause, salti, atterraggi, pareti. Fra un evento e l'altro la posizione è una formula
   del tempo, uguale sulla CPU e nello shader (`piedi` in `scena.wgsl`): nel frame del giro non si alloca niente.
-  Forme: ellissoide (sfera), cilindro, scatola, con la testa (una sfera) se c'è.
+  Forme: ellissoide (sfera), cilindro, scatola, capsula (il "Cylindrical" di KovaaK's: cilindro con le estremità tonde), con la testa (una sfera) se c'è.
 - `kovaaks.rs` e `giro_kovaaks.rs`: fino a 8 profili e 16 corpi, rotazioni, vite, rigenerazione, ricomparsa, arma
   con danno, cadenza, raffica, colpi per clic, caricatore e ricarica; punti per uccisione, per danno e per secondo,
   per la precisione se lo scenario lo chiede. Il punteggio si mostra in punti al decimo.
@@ -298,7 +298,7 @@ invincibili = false               # rotazione (con in_campo bersagli insieme e a
 punti = [[0.0, 0.0, -24.0]]       # fino a 16 punti, oppure min = [...] e max = [...] (un parallelepipedo)
 
 [[profilo]]                       # fino a 8; numero = quanti corpi in campo
-forma = "cilindro"                # ellissoide, cilindro, scatola; testa, testa_su per la testa
+forma = "capsula"                 # ellissoide, cilindro, scatola, capsula; testa, testa_su per la testa
 altezza = 2.0
 raggio = 0.36
 vita = 300.0

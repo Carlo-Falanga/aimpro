@@ -414,6 +414,9 @@ pub enum Forma {
     Cilindro,
     /// Scatola allineata agli assi, larga due raggi.
     Scatola,
+    /// Capsula verticale: un cilindro chiuso da due mezze sfere del suo raggio, alta in tutto `altezza` (il
+    /// "Cylindrical" di KovaaK's, la capsula di Unreal). Alta quanto il diametro è una sfera.
+    Capsula,
 }
 
 /// Il corpo che si colpisce, in metri.
@@ -452,6 +455,7 @@ impl Sagoma {
             }
             Forma::Cilindro => cilindro(o - c, d, r, meta),
             Forma::Scatola => scatola(o - c, d, DVec3::new(r, meta, r)),
+            Forma::Capsula => capsula(o - c, d, r, (meta - r).max(0.0)),
         };
         let testa = if self.testa > 0.0 {
             sfera(o - (piedi + DVec3::Y * self.testa_su), d, self.testa + margine)
@@ -481,6 +485,13 @@ fn sfera(o: DVec3, d: DVec3, r: f64) -> Option<f64> {
     let t0 = (-b - s) / a;
     let t1 = (-b + s) / a;
     if t1 < 0.0 { None } else { Some(t0.max(0.0)) }
+}
+
+/// Capsula verticale di raggio `r` centrata nell'origine, coi centri delle mezze sfere a ±`h`: l'unione di un
+/// cilindro e di due sfere, quindi si entra nel primo dei tre.
+fn capsula(o: DVec3, d: DVec3, r: f64, h: f64) -> Option<f64> {
+    let su = DVec3::Y * h;
+    [cilindro(o, d, r, h), sfera(o - su, d, r), sfera(o + su, d, r)].into_iter().flatten().reduce(f64::min)
 }
 
 /// Cilindro verticale di raggio `r` e metà altezza `h` centrato nell'origine.
@@ -608,7 +619,7 @@ mod test {
         let o = DVec3::new(0.0, 1.0, 0.0);
         let piedi = DVec3::new(0.0, 0.0, -10.0);
         let avanti = DVec3::new(0.0, 0.0, -1.0);
-        for forma in [Forma::Ellissoide, Forma::Cilindro, Forma::Scatola] {
+        for forma in [Forma::Ellissoide, Forma::Cilindro, Forma::Scatola, Forma::Capsula] {
             let s = Sagoma { forma, altezza: 2.0, raggio: 0.5, testa: 0.0, testa_su: 0.0 };
             // Al centro: entra a 10 - 0,5 m.
             let c = s.colpo(piedi, o, avanti, 0.0).unwrap();
@@ -628,6 +639,24 @@ mod test {
         let ell = Sagoma { forma: Forma::Ellissoide, ..cil };
         assert!(cil.colpo(piedi, o, angolo, 0.0).is_some());
         assert!(ell.colpo(piedi, o, angolo, 0.0).is_none());
+        // La capsula ha la cima tonda: all'angolo niente, al centro della cima sì, come la sfera.
+        let cap = Sagoma { forma: Forma::Capsula, ..cil };
+        assert!(cap.colpo(piedi, o, angolo, 0.0).is_none());
+        let cima = (DVec3::new(0.0, 1.95, -10.0) - o).normalize();
+        assert!(cap.colpo(piedi, o, cima, 0.0).is_some());
+        // Alta quanto il diametro è una sfera: entra dove entra la sfera.
+        let palla = Sagoma { forma: Forma::Capsula, altezza: 1.0, raggio: 0.5, testa: 0.0, testa_su: 0.0 };
+        let sfera = Sagoma { forma: Forma::Ellissoide, ..palla };
+        for y in [0.1, 0.3, 0.5, 0.8, 0.95] {
+            for x in [0.0, 0.2, 0.4, 0.49] {
+                let d = (DVec3::new(x, y, -10.0) - o).normalize();
+                let (a, b) = (palla.colpo(piedi, o, d, 0.0), sfera.colpo(piedi, o, d, 0.0));
+                assert_eq!(a.is_some(), b.is_some(), "{x} {y}");
+                if let (Some(a), Some(b)) = (a, b) {
+                    assert!((a.t - b.t).abs() < 1e-9, "{x} {y}");
+                }
+            }
+        }
         // La testa sopra il corpo.
         let con_testa = Sagoma { testa: 0.25, testa_su: 2.2, ..cil };
         let alla_testa = (DVec3::new(0.0, 2.3, -10.0) - o).normalize();

@@ -642,6 +642,7 @@ impl App {
                     crate::bersagli::Forma::Ellissoide => 0.0,
                     crate::bersagli::Forma::Cilindro => 1.0,
                     crate::bersagli::Forma::Scatola => 2.0,
+                    crate::bersagli::Forma::Capsula => 3.0,
                 };
                 *c = CorpoGpu {
                     a: [tr.t0 as f32, tr.p0.x as f32, tr.p0.y as f32, tr.p0.z as f32],
