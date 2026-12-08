@@ -872,7 +872,7 @@ fn barra(ui: &mut Ui, tl: Tela, h: &mut Home, c: &mut Config, vista: &mut Vista,
     let freccia = tl.r(438.0, 12.0, 470.0, 44.0);
     p.rect_filled(freccia.shrink(1.0), tl.cr(3.0), BLU);
     Icona::Giu.disegna(&p, freccia, BIANCO);
-    egui::Popup::menu(&r_gioco.on_hover_text("The game your sensitivity comes from")).show(|ui| {
+    egui::Popup::menu(&r_gioco).show(|ui| {
         ui.set_min_width(tl.n(170.0));
         for g in Gioco::TUTTI {
             if ui.selectable_label(c.gioco == g, g.nome()).clicked() && c.gioco != g {
@@ -905,7 +905,7 @@ fn barra(ui: &mut Ui, tl: Tela, h: &mut Home, c: &mut Config, vista: &mut Vista,
     let (fondo, bordo) = if ultimo.is_some() { (BLU, BLU_BORDO) } else { (BLU_SPENTO, BLU_SPENTO_BORDO) };
     let r_storia = tasto(ui, tl, storia, "ultimo", fondo, Some(bordo));
     Icona::Orologio.disegna(&p, storia, if ultimo.is_some() { BIANCO } else { BLU_SPENTO_TESTO });
-    if r_storia.on_hover_text("Pick the last scenario you played").clicked()
+    if r_storia.clicked()
         && let Some(id) = ultimo
     {
         c.scenario = id;
@@ -920,7 +920,7 @@ fn barra(ui: &mut Ui, tl: Tela, h: &mut Home, c: &mut Config, vista: &mut Vista,
     let r_play = tasto(ui, tl, play, "play", fondo, Some(bordo));
     Icona::Gioca.disegna(&p, tl.r(918.0, 10.0, 954.0, 46.0), scritta);
     testo(&p, tl.p(960.0, 29.0), Align2::LEFT_CENTER, "PLAY", tl.f(33.0, Peso::Grassetto), scritta);
-    if r_play.on_hover_text(cosa_gioca(h, c, info)).clicked() && interfaccia::si_gioca(&info.menu) {
+    if r_play.clicked() && interfaccia::si_gioca(&info.menu) {
         if let Some(id) = h.prossimo() {
             c.scenario = id.to_string();
         }
@@ -967,16 +967,6 @@ fn barra(ui: &mut Ui, tl: Tela, h: &mut Home, c: &mut Config, vista: &mut Vista,
 fn sensibilita_breve(v: f64) -> String {
     let t = format!("{v:.4}");
     t.trim_end_matches('0').trim_end_matches('.').to_string()
-}
-
-/// Cosa fa partire PLAY, per il suggerimento sul pulsante.
-fn cosa_gioca(h: &Home, c: &Config, info: &InfoHome) -> String {
-    let id = h.prossimo().unwrap_or(&c.scenario);
-    let nome = trova(info.menu.scenari, id).or(info.menu.scenari.first()).map_or(id, |s| s.nome.as_str());
-    if !interfaccia::si_gioca(&info.menu) {
-        return "Wait for the update to finish".into();
-    }
-    format!("Play {nome}")
 }
 
 /// La home vera: il browser a sinistra, Leaderboards e Playlist a destra.
@@ -1190,9 +1180,9 @@ fn vuoto_o_avvisi(ui: &mut Ui, tl: Tela, scheda: Scheda, vuoto: bool, info: &Inf
             ui,
             tl,
             if scheda == Scheda::ScenariMiei {
-                "No scenarios of your own: put .toml files in %APPDATA%\\aimpro\\scenari (see the README)."
+                r"No scenarios in %APPDATA%\aimpro\scenari"
             } else {
-                "No scenario matches the search."
+                "No results"
             },
         );
     }
@@ -1283,7 +1273,6 @@ fn riga_scenario(ui: &mut Ui, tl: Tela, n: usize, s: &Scenario, c: &mut Config, 
             c.playlist.push(nuova);
         }
     });
-    let risposta = risposta.on_hover_text(interfaccia::spiegazione(s, c.durata_s));
     if risposta.double_clicked() && interfaccia::si_gioca(&info.menu) {
         c.scenario = s.id.clone();
         azione = Azione::Inizia;
@@ -1333,12 +1322,7 @@ fn riga_playlist(
         if vuota || !si { BLU_SPENTO } else { GIOCA_RIGA },
         Icona::Gioca,
     );
-    if gioca
-        .on_hover_text(if vuota { "Empty playlist: add scenarios with +" } else { "Play the playlist" })
-        .clicked()
-        && !vuota
-        && interfaccia::si_gioca(&info.menu)
-    {
+    if gioca.clicked() && !vuota && interfaccia::si_gioca(&info.menu) {
         esito = RigaPlaylist::Gioca;
     }
     testo_corto(&p, pos2(x(135.0), y), &pl.nome, tl.f(20.0, Peso::Normale), BIANCO, tl.n(465.0));
@@ -1374,7 +1358,7 @@ fn riga_playlist(
         }
     }
     let apri = tasto_icona(ui, tl, quadro(912.0), ("apri", mia, &pl.nome), BLU, Icona::Carica);
-    if apri.on_hover_text("Open it in the Playlist panel").clicked() || risposta.clicked() {
+    if apri.clicked() || risposta.clicked() {
         h.scelta = Some(questa);
     }
     esito
@@ -1411,8 +1395,8 @@ fn parametri(ui: &mut Ui, tl: Tela, c: &mut Config, info: &InfoHome) -> bool {
     let standard = s.is_none_or(|s| s.regole.parametri_che_valgono(c.parametri()).standard());
     let nota = match (standard, c.variazione.attiva) {
         (true, false) => None,
-        (true, true) => Some("Random sensitivity is on: runs are saved but don't set records."),
-        (false, _) => Some("Custom size or speed: runs are saved but don't set records."),
+        (true, true) => Some("Random sensitivity: unranked"),
+        (false, _) => Some("Custom size or speed: unranked"),
     };
     if let Some(n) = nota {
         testo(&p, tl.p(66.0, 1022.0), Align2::LEFT_CENTER, n, tl.f(13.0, Peso::Normale), AVVISO);
@@ -1568,12 +1552,7 @@ fn leaderboard(ui: &mut Ui, tl: Tela, h: &mut Home, c: &Config, info: &InfoHome)
         tl.f(16.0, Peso::Normale),
         BIANCO,
     );
-    if r_casella
-        .on_hover_text(
-            "Only runs with standard size and speed and a fixed sensitivity: the ones that set records.",
-        )
-        .clicked()
-    {
+    if r_casella.clicked() {
         h.solo_standard = !h.solo_standard;
     }
 }
@@ -1651,9 +1630,9 @@ fn pannello_playlist(
         if posto { BLU } else { BLU_SPENTO },
         Icona::Copia,
     );
-    let aiuto =
-        if posto { "Copy it to MY PLAYLISTS (to edit it)" } else { "50 playlists at most: delete one first" };
-    if copia.on_hover_text(aiuto).clicked() && c.playlist.len() < MAX_PLAYLIST {
+    if copia.on_hover_text(if posto { "Copy" } else { "50 playlists at most" }).clicked()
+        && c.playlist.len() < MAX_PLAYLIST
+    {
         let mut nuova = pl.clone();
         nuova.nome = nome_libero(c, &format!("{} copy", pl.nome));
         let nome = nuova.nome.clone();
@@ -1733,11 +1712,6 @@ fn pannello_playlist(
             let bordo = if dopo { SPENTO } else { BIANCO };
             pr.rect_stroke(scatola, tl.cr(3.0), Stroke::new(1.0, bordo), StrokeKind::Inside);
             testo(pr, scatola.center(), Align2::CENTER_CENTER, stato, f, bordo);
-            let risposta = if esiste.is_none() {
-                risposta.on_hover_text("This scenario is gone: it is skipped")
-            } else {
-                risposta.on_hover_text("Click to play the playlist from here")
-            };
             if risposta.clicked() && esiste.is_some() && !modifica {
                 vai = Some(i);
             }
@@ -1801,20 +1775,9 @@ fn pannello_playlist(
     let r_mescola =
         tasto(ui, tl, mescola, "mescola", if h.casuale { PRIMARIO } else { FONDO_TASTO_SCURO }, Some(LINEA));
     Icona::Mescola.disegna(&p, mescola, sopra(if h.casuale { PRIMARIO } else { FONDO_TASTO_SCURO }));
-    if r_mescola.on_hover_text("Random order when the playlist starts").clicked() {
+    if r_mescola.on_hover_text("Shuffle").clicked() {
         h.casuale = !h.casuale;
     }
-    let aiuto = tl.p(1301.0, 1007.0);
-    p.circle_stroke(aiuto, tl.n(6.5), Stroke::new(1.2, GRIGIO));
-    testo(&p, aiuto, Align2::CENTER_CENTER, "?", tl.f(11.0, Peso::Grassetto), GRIGIO);
-    ui.interact(
-        Rect::from_center_size(aiuto, vec2(tl.n(16.0), tl.n(16.0))),
-        ui.scope_id().with("aiuto"),
-        Sense::hover(),
-    )
-    .on_hover_text(
-        "Shuffle: the playlist starts in a random order. A run counts only on the scenario whose turn it is.",
-    );
     if let Some(g) = h.in_corso.as_ref().filter(|g| g.finita()) {
         testo(
             &p,
@@ -1835,11 +1798,7 @@ fn pannello_playlist(
             c.scenario = id.to_string();
         }
     }
-    let matita = if scelta.mia {
-        "Edit: remove scenarios"
-    } else {
-        "aimpro's playlists can't be edited: copy it first"
-    };
+    let matita = if scelta.mia { "Edit: remove scenarios" } else { "Copy it to edit" };
     if tasto_icona(
         ui,
         tl,
@@ -1941,10 +1900,6 @@ pub fn benvenuto(ui: &mut Ui, c: &mut Config) -> Azione {
     interfaccia::scheda(ui, "benvenuto", |ui| {
         let mut azione = Azione::Nessuna;
         ui.label(RichText::new("Benvenuto in aimpro").size(26.0).strong());
-        ui.label(
-            RichText::new("Scegli il gioco da cui prendi la sensibilità: la visuale girerà come lì.")
-                .color(SPENTO),
-        );
         ui.add_space(6.0);
         egui::Grid::new("benvenuto").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
             if interfaccia::righe_sensibilita(ui, c, false) {

@@ -82,7 +82,6 @@ struct Calcolo {
     precisioni: Serie,
     tempi: Serie,
     giorni: Vec<Giorno>,
-    giorni_totali: usize,
     settimane: Option<Settimane>,
     deboli: PuntiDeboli,
 }
@@ -102,7 +101,6 @@ impl Calcolo {
         let giri: Vec<&Sintesi> = del_periodo.iter().copied().filter(|g| g.standard).collect();
         let standard: Vec<&Sintesi> = tutti.iter().copied().filter(|g| g.standard).collect();
         let mut giorni = per_giorno(&giri);
-        let giorni_totali = giorni.len();
         giorni.truncate(GIORNI_MOSTRATI);
         // Gli scenari caricati, poi quelli che stanno solo nello storico (tolti dalla cartella), col loro id.
         let conti = s.conta_per_scenario();
@@ -136,7 +134,6 @@ impl Calcolo {
             precisioni: Serie::nuova(giri.iter().map(|g| g.precisione.map(|p| p * 100.0)).collect()),
             tempi: Serie::nuova(giri.iter().map(|g| g.tempo_medio_ms).collect()),
             giorni,
-            giorni_totali,
             settimane: settimane(&standard, adesso_ms),
             deboli: punti_deboli(&giri),
             indici,
@@ -362,7 +359,7 @@ fn andamento(ui: &mut Ui, c: &Calcolo, tracking: bool) {
         ui.label("Record");
         ui.label(RichText::new(c.record.map_or("-".to_string(), |r| testo_punteggio(tracking, r))).strong());
         ui.end_row();
-        ui.label("Da quando hai aperto aimpro");
+        ui.label("Sessione");
         let s = &c.sessione;
         let testo = match (s.media, s.migliore) {
             (Some(m), Some(b)) => format!(
@@ -372,32 +369,20 @@ fn andamento(ui: &mut Ui, c: &Calcolo, tracking: bool) {
                 media(tracking, m),
                 testo_punteggio(tracking, b)
             ),
-            _ if s.cambiati > 0 => "nessun giro coi parametri standard e la sensibilità fissa".to_string(),
+            _ if s.cambiati > 0 => "nessun giro in classifica".to_string(),
             _ => "nessun giro".to_string(),
         };
         ui.label(RichText::new(testo).strong());
         ui.end_row();
         ui.label("Giri nel periodo");
         let giri = if c.cambiati > 0 {
-            format!(
-                "{}, di cui {} coi parametri cambiati o la sensibilità a caso (fuori da record, grafici e confronti)",
-                c.indici.len(),
-                c.cambiati
-            )
+            format!("{}, di cui {} fuori classifica", c.indici.len(), c.cambiati)
         } else {
             c.indici.len().to_string()
         };
         ui.label(RichText::new(giri).strong());
         ui.end_row();
     });
-    let ridotti = if c.indici.len() > PUNTI_GRAFICO {
-        format!(" Con {} giri ogni punto è la media di giri vicini.", c.indici.len())
-    } else {
-        String::new()
-    };
-    ui.label(piccolo(format!(
-        "Un punto per giro, dal più vecchio a sinistra; la linea chiara è la media degli ultimi {FINESTRA_MEDIA} giri.{ridotti}"
-    )));
     titoletto(ui, "Punteggio");
     let record = c.record.map(|r| (r, format!("record {}", testo_punteggio(tracking, r))));
     let tetto = c.tracking.then_some(100.0);
@@ -453,9 +438,6 @@ fn giorni(ui: &mut Ui, c: &Calcolo, tracking: bool) {
         })
         .collect();
     tabella(ui, "giorni", &["Giorno", "Giri", "Media", "Migliore"], &righe, None);
-    if c.giorni_totali > c.giorni.len() {
-        ui.label(piccolo(format!("Gli ultimi {} giorni con almeno un giro.", c.giorni.len())));
-    }
 }
 
 fn righe_medie(a: &Media, b: &Media, tracking: bool) -> [Vec<String>; 4] {
@@ -514,9 +496,8 @@ fn deboli(ui: &mut Ui, p: &PuntiDeboli, tracking: bool) {
     match &p.migliori {
         Some((a, b)) => {
             let righe = righe_medie(a, b, tracking);
-            let (ta, tb) = (format!("Migliori ({} giri)", a.giri), format!("Altri ({} giri)", b.giri));
+            let (ta, tb) = (format!("Migliori 20% ({} giri)", a.giri), format!("Altri ({} giri)", b.giri));
             tabella(ui, "migliori", &["", &ta, &tb], &righe, None);
-            ui.label(piccolo("I migliori sono il quinto dei giri del periodo con il punteggio più alto."));
         }
         None => {
             ui.label(piccolo("Servono almeno due giri nel periodo."));
@@ -564,12 +545,11 @@ fn riga(ui: &mut Ui, celle: [String; 8], intestazione: bool) -> bool {
 
 /// L'elenco dei giri del periodo, il più recente in alto; dice l'indice del giro cliccato.
 fn elenco(ui: &mut Ui, s: &Statistiche, indici: &[usize], tracking: bool, altezza: f32) -> Option<usize> {
-    ui.label(piccolo("Clic su un giro per vederne il dettaglio."));
     riga(ui, COLONNE.map(|(t, _)| t.to_string()), true);
     let mut aperto = None;
     egui::ScrollArea::vertical()
         .id_salt("elenco giri")
-        .max_height(altezza - 50.0)
+        .max_height(altezza - 30.0)
         .auto_shrink([false, false])
         .show_rows(ui, 24.0, indici.len(), |ui, righe| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -657,18 +637,16 @@ fn dettaglio(ui: &mut Ui, d: &Dettaglio, tracking: bool) {
         ui.end_row();
         if let Some(p) = &s.parametri {
             ui.label("Parametri");
-            ui.label(
-                RichText::new(format!("{p} (dimensione / velocità): fuori da record e grafici")).strong(),
-            );
+            ui.label(RichText::new(format!("{p}, fuori classifica")).strong());
             ui.end_row();
         }
     });
     let Some((g, gruppi)) = &d.giro else {
         ui.add_space(6.0);
         ui.label(piccolo(if s.percorso.is_some() {
-            "Il file di questo giro non si legge più: restano i numeri qui sopra, senza il tempo di ogni bersaglio."
+            "File del giro illeggibile"
         } else {
-            "Questo giro non è stato salvato nello storico: restano i numeri qui sopra, senza il tempo di ogni bersaglio."
+            "Giro non salvato"
         }));
         if !tracking {
             tabelle_gruppi(ui, "dettaglio", &s.gruppi, None, None);
@@ -676,20 +654,13 @@ fn dettaglio(ui: &mut Ui, d: &Dettaglio, tracking: bool) {
         return;
     };
     if tracking {
-        ui.add_space(6.0);
-        ui.label(piccolo("Nel tracking non ci sono bersagli da colpire uno per uno."));
         return;
     }
     titoletto(ui, "Tempo di ogni bersaglio");
     if g.bersagli.is_empty() {
-        ui.label(piccolo("Nessun bersaglio colpito in questo giro."));
+        ui.label(piccolo("Nessun bersaglio colpito"));
         return;
     }
-    ui.label(piccolo(format!(
-        "{} bersagli in ordine; in chiaro quelli con almeno un overshoot (il mirino è entrato nella sfera ed è uscito \
-         senza colpirla). Col mouse sopra una barra, i suoi numeri.",
-        g.bersagli.len()
-    )));
     barre(ui, &g.bersagli);
     tabelle_gruppi(ui, "dettaglio", gruppi, None, None);
 }
@@ -747,10 +718,7 @@ pub fn mostra(
         });
         if !c.ha_giri {
             ui.add_space(6.0);
-            ui.label(format!(
-                "Nessun giro salvato di {}. Ogni giro finito compare qui, con il record e l'andamento.",
-                c.nome
-            ));
+            ui.label(format!("Nessun giro di {}", c.nome));
         } else {
             ui.horizontal(|ui| {
                 for sc in Scheda::TUTTE {
@@ -760,15 +728,12 @@ pub fn mostra(
             ui.separator();
             let altezza = (ui.available_height() - SOTTO).max(200.0);
             if c.indici.is_empty() {
-                ui.label(format!("Nessun giro negli ultimi {}.", v.periodo.nome()));
+                ui.label(format!("Nessun giro negli ultimi {}", v.periodo.nome()));
             } else if v.scheda == Scheda::Giri {
                 // L'elenco scorre da sé e costruisce solo le righe visibili: non dentro un'altra area che scorre.
                 aperto = elenco(ui, s, &c.indici, c.tracking, altezza);
             } else if c.cambiati == c.indici.len() {
-                ui.label(
-                    "Nel periodo ci sono solo giri coi parametri cambiati o la sensibilità a caso: record, grafici e \
-                     confronti contano i giri coi parametri standard e la sensibilità fissa. Sono nella scheda Giri.",
-                );
+                ui.label("Solo giri fuori classifica nel periodo");
             } else {
                 egui::ScrollArea::vertical()
                     .id_salt(("contenuto statistiche", v.scheda as u8))
