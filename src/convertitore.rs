@@ -55,6 +55,9 @@ struct Sce {
     /// I tubi delle mappe JSON: centro della base, raggio, altezza (stanze rotonde).
     tubi: Vec<(DVec3, f64, f64)>,
     punti: Vec<Punto>,
+    /// Le zone di comparsa dei bersagli delle mappe JSON (`SpawnVolume`): quante sono e quante ne sono tenute,
+    /// già trasformate in punti dentro `punti`.
+    zone: (usize, usize),
 }
 
 impl Sce {
@@ -163,6 +166,19 @@ impl Sce {
         };
         // Dal riferimento della mappa (z in alto) a quello dei .sce di prima (y in alto).
         let su_y = |v: DVec3| DVec3::new(v.x, v.z, v.y);
+        let maschera = |o: &serde_json::Value| {
+            o["properties"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|p| p["name"] == "TeamMask")
+                .and_then(|p| p["value"].as_u64())
+                .unwrap_or(0)
+        };
+        // Le zone di comparsa: come i brush partono dall'angolo `location`, misurano `scale` × 100 unità e
+        // ruotano attorno a quell'angolo (VT domiClick e AvasiveTS: zone ad arco, simmetriche attorno al
+        // giocatore solo così). Qui angolo, rotazione, misure e maschera; i punti dopo, quando si sa quante sono.
+        let mut zone: Vec<(DVec3, glam::DQuat, DVec3, u64)> = Vec::new();
         for o in j.get("objects").and_then(|o| o.as_array()).into_iter().flatten() {
             let pos = vettore(&o["location"]);
             let scala = vettore(&o["scale"]);
@@ -194,18 +210,54 @@ impl Sce {
                     self.brush.push((lo, hi));
                 }
                 (Some("gameObject"), _, Some("SpawnPoint")) => {
-                    let maschera = o["properties"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find(|p| p["name"] == "TeamMask")
-                        .and_then(|p| p["value"].as_u64())
-                        .unwrap_or(0);
-                    self.punti.push(Punto { p: su_y(pos), a: maschera & 2 != 0, b: maschera & 1 != 0 });
+                    let m = maschera(o);
+                    self.punti.push(Punto { p: su_y(pos), a: m & 2 != 0, b: m & 1 != 0 });
+                }
+                (Some("gameObject"), _, Some("SpawnVolume")) => {
+                    let q = glam::DQuat::from_euler(
+                        glam::EulerRot::ZYX,
+                        rot.z.to_radians(),
+                        rot.y.to_radians(),
+                        rot.x.to_radians(),
+                    );
+                    zone.push((pos, q, scala * 100.0, maschera(o)));
                 }
                 _ => {}
             }
         }
+        // Ogni zona dei bersagli dà qualche punto in fila lungo il suo lato più lungo, a metà degli altri due:
+        // con i punti dei bersagli già presenti al massimo MAX_PUNTI in tutto, così la comparsa resta a punti e
+        // non diventa il parallelepipedo che le contiene tutte (che per le zone ad arco metterebbe bersagli davanti
+        // e dietro all'arco). Con più zone che posti se ne tiene una ogni tanto, un punto ciascuna. Le zone del
+        // solo giocatore danno un punto, il loro centro.
+        let punto = |angolo: DVec3, q: glam::DQuat, m: DVec3, f: f64| {
+            let lungo = if m.x.abs() >= m.y.abs() && m.x.abs() >= m.z.abs() {
+                DVec3::X
+            } else if m.y.abs() >= m.z.abs() {
+                DVec3::Y
+            } else {
+                DVec3::Z
+            };
+            su_y(angolo + q * (m * 0.5 + lungo * m * (f - 0.5)))
+        };
+        let (dei_bersagli, del_giocatore): (Vec<_>, Vec<_>) = zone.iter().partition(|z| z.3 & 2 != 0);
+        for (angolo, q, m, maschera) in del_giocatore {
+            self.punti.push(Punto { p: punto(angolo, q, m, 0.5), a: false, b: maschera & 1 != 0 });
+        }
+        let posti = MAX_PUNTI.saturating_sub(self.punti.iter().filter(|p| p.a).count()).max(1);
+        let tenute: Vec<_> = if dei_bersagli.len() > posti {
+            (0..posti).map(|i| dei_bersagli[i * dei_bersagli.len() / posti]).collect()
+        } else {
+            dei_bersagli.clone()
+        };
+        let per_zona = (posti / tenute.len().max(1)).max(1);
+        for (angolo, q, m, maschera) in &tenute {
+            for i in 0..per_zona {
+                let f = (i as f64 + 0.5) / per_zona as f64;
+                self.punti.push(Punto { p: punto(*angolo, *q, *m, f), a: true, b: maschera & 1 != 0 });
+            }
+        }
+        self.zone = (dei_bersagli.len(), tenute.len());
     }
 
     fn sezione(&self, tipo: &str, nome: &str) -> Option<&Sezione> {
@@ -336,6 +388,13 @@ pub fn converti(testo: &str, nome_file: &str) -> Result<Convertito, String> {
         return Err(format!("{totale} bersagli insieme (al massimo {MAX_CORPI})"));
     }
 
+    match sce.zone {
+        (0, _) => {}
+        (n, t) if t == n => {
+            note.push(format!("{n} zone di comparsa: i bersagli nascono in punti fissi dentro le zone"))
+        }
+        (n, t) => note.push(format!("{n} zone di comparsa: tenute {t}, un punto fisso ciascuna")),
+    }
     // La mappa: occhio, stanza e punti dei bersagli, in metri e nel riferimento di aimpro.
     let m = |p: DVec3| p * scala * k;
     // Il giocatore: un punto solo della squadra B, se no uno della B, se no il primo.
@@ -886,6 +945,61 @@ mod test {
             righe.push(format!("\t\tBool8 {squadra} 0"));
         }
         righe.join("\n")
+    }
+
+    #[test]
+    fn le_zone_di_comparsa_diventano_punti_dentro_le_zone() {
+        // Due zone come quelle di VT domiClick: 64 × 152 u, una dritta e una ruotata di 90 gradi attorno al suo
+        // angolo; più il punto del giocatore.
+        let json = r#"{"objects": [
+            {"type": "gameObject", "name": "SpawnVolume", "location": "0, 0, 0", "rotation": "0, 0, 0",
+             "scale": "0.64, 1.52, 0.96", "properties": [{"name": "TeamMask", "value": 2}]},
+            {"type": "gameObject", "name": "SpawnVolume", "location": "1000, 0, 0", "rotation": "0, 0, 90",
+             "scale": "0.64, 1.52, 0.96", "properties": [{"name": "TeamMask", "value": 2}]},
+            {"type": "gameObject", "name": "SpawnPoint", "location": "0, -500, 0", "rotation": "0, 0, 0",
+             "scale": "1, 1, 1", "properties": [{"name": "TeamMask", "value": 1}]}
+        ]}"#;
+        let mut sce = Sce::default();
+        sce.leggi_json(json);
+        assert_eq!(sce.zone, (2, 2));
+        let bersagli: Vec<DVec3> = sce.punti.iter().filter(|p| p.a).map(|p| p.p).collect();
+        assert_eq!(bersagli.len(), MAX_PUNTI, "{} per zona", MAX_PUNTI / 2);
+        assert_eq!(sce.punti.iter().filter(|p| p.b).count(), 1);
+        // La zona dritta: x a metà (32), y lungo i 152 u, z (qui y, in alto) a metà (48).
+        for p in &bersagli[..MAX_PUNTI / 2] {
+            assert!((p.x - 32.0).abs() < 1e-6 && (p.y - 48.0).abs() < 1e-6, "{p}");
+            assert!(p.z > 0.0 && p.z < 152.0, "{p}");
+        }
+        // Quella ruotata di 90 gradi attorno all'angolo (1000, 0): il lato lungo va verso x negativo.
+        for p in &bersagli[MAX_PUNTI / 2..] {
+            assert!(p.x < 1000.0 && p.x > 1000.0 - 152.0, "{p}");
+            assert!((p.z - 32.0).abs() < 1e-6, "{p}");
+        }
+    }
+
+    #[test]
+    fn con_tante_zone_i_punti_restano_al_massimo_sedici() {
+        let zona = |x: i32, maschera: u32| {
+            format!(
+                r#"{{"type": "gameObject", "name": "SpawnVolume", "location": "{x}, 0, 0", "rotation": "0, 0, 0",
+                "scale": "1, 1, 1", "properties": [{{"name": "TeamMask", "value": {maschera}}}]}}"#
+            )
+        };
+        let mut oggetti: Vec<String> = (0..20).map(|i| zona(i * 200, 2)).collect();
+        oggetti.push(zona(-500, 1));
+        oggetti.push(
+            r#"{"type": "gameObject", "name": "SpawnPoint", "location": "0, 900, 0", "rotation": "0, 0, 0",
+            "scale": "1, 1, 1", "properties": [{"name": "TeamMask", "value": 2}]}"#
+                .into(),
+        );
+        let mut sce = Sce::default();
+        sce.leggi_json(&format!(r#"{{"objects": [{}]}}"#, oggetti.join(",")));
+        assert_eq!(sce.punti.iter().filter(|p| p.a).count(), MAX_PUNTI);
+        assert_eq!(sce.zone, (20, MAX_PUNTI - 1), "un posto lo tiene il punto dei bersagli");
+        // La zona del giocatore dà un punto solo, il suo centro, e non toglie posti ai bersagli.
+        let giocatore: Vec<_> = sce.punti.iter().filter(|p| p.b && !p.a).collect();
+        assert_eq!(giocatore.len(), 1);
+        assert!((giocatore[0].p.x + 450.0).abs() < 1e-6);
     }
 
     #[test]
