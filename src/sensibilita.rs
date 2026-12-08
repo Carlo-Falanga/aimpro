@@ -17,7 +17,7 @@
 //! quindi i gradi per count dipendono dai DPI.
 //!
 //! FOV, come lo esprime il gioco:
-//! - CS2: orizzontale su un'immagine 4:3 (90 di base), Hor+ sugli schermi più larghi;
+//! - CS2: orizzontale su un'immagine 4:3 (90, fisso nel gioco: cambia solo con un comando da cheat), Hor+ sugli schermi più larghi;
 //! - Valorant: orizzontale su 16:9 (103, fisso nel gioco);
 //! - Apex Legends: il valore del menu (70-110, 90 di base) dà `cl_fovScale` = 1 + (valore - 70) * 0.55 / 40, e il FOV
 //!   orizzontale vero su 4:3 è 70 * `cl_fovScale` (110 nel menu = 108,5 gradi su 4:3). Fonte: forum di
@@ -124,6 +124,19 @@ impl Gioco {
         }
     }
 
+    /// I valori di FOV che il gioco accetta nel suo menu: CS2 e Valorant non lo fanno cambiare. cm/360 non è un
+    /// gioco e tiene i limiti larghi di aimpro.
+    pub fn limiti_fov(self) -> (f64, f64) {
+        match self {
+            Gioco::Cs2 => (90.0, 90.0),
+            Gioco::Valorant => (103.0, 103.0),
+            Gioco::Apex => (70.0, 110.0),
+            Gioco::Overwatch2 => (80.0, 103.0),
+            Gioco::Destiny2 | Gioco::Marathon => (55.0, 105.0),
+            Gioco::Cm360 => crate::config::LIMITI_FOV,
+        }
+    }
+
     /// I limiti del valore di sensibilità: per cm/360 sono centimetri.
     pub fn limiti_sensibilita(self) -> (f64, f64) {
         match self {
@@ -132,15 +145,21 @@ impl Gioco {
         }
     }
 
-    /// La riga del FOV nel menu.
+    /// La riga del FOV nel menu: su cosa si misura, il valore di base e il massimo del gioco.
     pub fn descrizione_fov(self) -> String {
         let base = format!("{:.0}", self.fov_predefinito());
-        match self.base_fov() {
-            BaseFov::Apex | BaseFov::Moltiplicatore(_) => format!("FOV (valore del menu, {base} di base)"),
-            BaseFov::Orizzontale(p) if (p - 4.0 / 3.0).abs() < 1e-9 => {
-                format!("FOV (su 4:3, {base} di base)")
-            }
-            BaseFov::Orizzontale(_) => format!("FOV (su 16:9, {base} di base)"),
+        let su = match self.base_fov() {
+            BaseFov::Apex | BaseFov::Moltiplicatore(_) => "valore del menu",
+            BaseFov::Orizzontale(p) if (p - 4.0 / 3.0).abs() < 1e-9 => "su 4:3",
+            BaseFov::Orizzontale(_) => "su 16:9",
+        };
+        let (min, max) = self.limiti_fov();
+        if self == Gioco::Cm360 {
+            format!("FOV ({su}, {base} di base)")
+        } else if min == max {
+            format!("FOV ({su}, fisso a {max:.0} nel gioco)")
+        } else {
+            format!("FOV ({su}, {base} di base, massimo {max:.0})")
         }
     }
 
@@ -513,11 +532,27 @@ mod test {
             let (a, b) = g.limiti_sensibilita();
             let s = g.sensibilita_predefinita();
             assert!(s >= a && s <= b, "{}", g.nome());
+            let (a, b) = g.limiti_fov();
+            let f = g.fov_predefinito();
+            assert!(f >= a && f <= b, "{}", g.nome());
+            let (la, lb) = crate::config::LIMITI_FOV;
+            assert!(a >= la && b <= lb, "{}", g.nome());
             assert!(!g.nome().is_empty());
             // I predefiniti sono vicini fra loro: fra 35 e 55 cm per giro a 800 DPI.
             let cm = cm_per_360(g, s, 800.0);
             assert!((35.0..=55.0).contains(&cm), "{} {cm}", g.nome());
         }
+    }
+
+    #[test]
+    fn la_riga_del_fov_dice_il_massimo_del_gioco() {
+        assert_eq!(Gioco::Marathon.descrizione_fov(), "FOV (valore del menu, 90 di base, massimo 105)");
+        assert_eq!(Gioco::Destiny2.descrizione_fov(), "FOV (su 16:9, 85 di base, massimo 105)");
+        assert_eq!(Gioco::Overwatch2.descrizione_fov(), "FOV (su 16:9, 103 di base, massimo 103)");
+        assert_eq!(Gioco::Apex.descrizione_fov(), "FOV (valore del menu, 90 di base, massimo 110)");
+        assert_eq!(Gioco::Cs2.descrizione_fov(), "FOV (su 4:3, fisso a 90 nel gioco)");
+        assert_eq!(Gioco::Valorant.descrizione_fov(), "FOV (su 16:9, fisso a 103 nel gioco)");
+        assert_eq!(Gioco::Cm360.descrizione_fov(), "FOV (su 16:9, 103 di base)");
     }
 
     #[test]
