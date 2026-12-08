@@ -886,9 +886,8 @@ impl App {
         let mut cfg = self.config.clone();
         let stato_ora = self.stato;
         let restanti = (self.giro.restante_ms(self.ms(tempo::qpc())) / 1000.0).ceil() as u32;
-        let (scheda, presentazione) = self.grafica.as_ref().map_or((String::new(), String::new()), |g| {
-            (g.scheda.name.clone(), format!("{:?}", g.presentazione()))
-        });
+        let presentazione =
+            self.grafica.as_ref().map_or(String::new(), |g| format!("{:?}", g.presentazione()));
         let avviso = self.avviso.clone();
         let (confronto, avviso_storico) = (self.confronto, self.avviso_storico.clone());
         let sensibilita_usata = self.sensibilita_usata.clone();
@@ -930,8 +929,6 @@ impl App {
                     &mut self.vista,
                     &InfoHome {
                         menu: InfoMenu {
-                            scheda: &scheda,
-                            presentazione: &presentazione,
                             avviso: avviso.as_deref(),
                             build: self.aggiornamento.attuale(),
                             aggiornamento: &stato_aggiornamento,

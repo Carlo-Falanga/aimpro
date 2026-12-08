@@ -122,7 +122,7 @@ fn riga_variazione(ui: &mut Ui, v: &mut Variazione) -> bool {
                     );
                 }
             });
-            ui.label(RichText::new("I giri si salvano ma non fanno record.").color(TENUE).size(12.0));
+            ui.label(RichText::new("Fuori classifica").color(TENUE).size(12.0));
         }
     });
     *v != prima
@@ -130,8 +130,6 @@ fn riga_variazione(ui: &mut Ui, v: &mut Variazione) -> bool {
 
 /// Informazioni da mostrare nel menu.
 pub struct InfoMenu<'a> {
-    pub scheda: &'a str,
-    pub presentazione: &'a str,
     pub avviso: Option<&'a str>,
     /// La build di questo .exe (`None` per una build locale) e lo stato dell'aggiornamento.
     pub build: Option<u32>,
@@ -173,20 +171,6 @@ pub fn valore(punteggio: f64, formato: impl Into<Formato>) -> String {
         Formato::Colpi => format!("{punteggio:.0} colpi"),
         Formato::Punti => format!("{punteggio:.1} punti"),
     }
-}
-
-/// La riga sotto la scelta dello scenario: cosa si fa e come si conta; `secondi` è la durata delle impostazioni.
-pub fn spiegazione(s: &Scenario, secondi: f64) -> String {
-    let conto = if s.regole.kovaaks.is_some() {
-        "punti come in KovaaK's"
-    } else if s.regole.tracking() {
-        "conta il tempo con il mirino sulla sfera e il tasto sinistro premuto"
-    } else if s.regole.vita > 1 {
-        "tieni premuto per sparare a raffica; conta le sfere abbattute"
-    } else {
-        "conta i colpi; ogni clic a vuoto è un errore"
-    };
-    format!("{} {secondi:.0} secondi, {conto}.", s.descrizione)
 }
 
 /// Le voci fisse della tendina del limite di fps, fra "Senza limite" e "Personalizzato…".
@@ -308,12 +292,12 @@ pub fn aggiornamento(ui: &mut Ui, build: Option<u32>, stato: &StatoAggiornamento
             format!("Scarico la build {}", release.build),
             match totali {
                 Some(t) if *t > 0 => format!(
-                    "{:.1} MB su {:.1} ({}%). aimpro si riavvia da solo alla fine.",
+                    "{:.1} MB su {:.1} ({}%)",
                     *scaricati as f64 / 1e6,
                     *t as f64 / 1e6,
                     scaricati * 100 / t
                 ),
-                _ => format!("{:.1} MB. aimpro si riavvia da solo alla fine.", *scaricati as f64 / 1e6),
+                _ => format!("{:.1} MB", *scaricati as f64 / 1e6),
             },
             TENUE,
             false,
@@ -480,7 +464,6 @@ pub fn righe_sensibilita(ui: &mut Ui, c: &mut Config, complete: bool) -> bool {
                     .max_decimals(2)
                     .prefix("× "),
             )
-            .on_hover_text("La sensibilità in verticale rispetto a quella orizzontale: 1 = uguale.")
             .changed();
         ui.end_row();
 
@@ -514,7 +497,7 @@ pub fn righe_sensibilita(ui: &mut Ui, c: &mut Config, complete: bool) -> bool {
                 .fixed_decimals(0)
                 .suffix(" s"),
         )
-        .on_hover_text("Per tutti gli scenari. I record si confrontano solo fra giri della stessa durata.")
+        .on_hover_text("Record separati per durata")
         .changed();
     ui.end_row();
     cambiato
@@ -524,10 +507,9 @@ pub fn righe_sensibilita(ui: &mut Ui, c: &mut Config, complete: bool) -> bool {
 pub fn riga_cm(ui: &mut Ui, c: &Config) {
     ui.label(
         RichText::new(format!(
-            "Ogni count del mouse gira la visuale di {:.4} gradi: a {:.0} DPI un giro completo è {:.1} cm.",
-            gradi_per_count(c.gioco, c.sensibilita, c.dpi),
-            c.dpi,
-            cm_per_360(c.gioco, c.sensibilita, c.dpi)
+            "{:.1} cm/360° · {:.4}° per count",
+            cm_per_360(c.gioco, c.sensibilita, c.dpi),
+            gradi_per_count(c.gioco, c.sensibilita, c.dpi)
         ))
         .color(TENUE)
         .size(13.0),
@@ -537,9 +519,6 @@ pub fn riga_cm(ui: &mut Ui, c: &Config) {
 /// Il contenuto della pagina Impostazioni della home: sensibilità e gioco, mirino, bersagli e stanza, suoni.
 pub fn impostazioni(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> Azione {
     let mut azione = Azione::Nessuna;
-    // Il titolo lo dà la fascia SETTINGS della home: qui solo la riga che spiega.
-    ui.label(RichText::new("Valgono per tutti gli scenari e si salvano da sole.").color(TENUE));
-    ui.add_space(8.0);
     let id_sezione = egui::Id::unique("sezione delle impostazioni");
     let mut sezione = ui.data(|d| d.get_temp::<Sezione>(id_sezione)).unwrap_or_default();
     ui.horizontal(|ui| {
@@ -574,31 +553,6 @@ pub fn impostazioni(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> Azione {
     if let Some(a) = info.avviso {
         ui.label(RichText::new(a).color(AVVISO).size(13.0));
     }
-    ui.add_space(10.0);
-    ui.label(RichText::new("Tasti").size(15.0).strong());
-    for riga in [
-        "Esc mette in pausa il giro (e lo riprende).",
-        "R ricomincia subito il giro, anche dal riepilogo.",
-        "Spazio, o un clic, salta il conto alla rovescia.",
-        "F3 apre il pannello della latenza.",
-    ] {
-        ui.label(RichText::new(riga).color(TENUE).size(13.0));
-    }
-    ui.add_space(6.0);
-    ui.label(
-        RichText::new(format!(
-            "{} · {} · {}",
-            info.build.map_or("build locale".to_string(), |b| format!("build {b}")),
-            info.scheda,
-            match info.presentazione {
-                "Immediate" | "Mailbox" => "vsync spento",
-                "Fifo" => "vsync acceso",
-                altro => altro,
-            }
-        ))
-        .color(TENUE)
-        .size(12.0),
-    );
     azione
 }
 
@@ -609,7 +563,7 @@ fn impostazioni_gioco(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> bool {
         cambiato |= righe_sensibilita(ui, c, true);
 
         ui.label("Vsync");
-        cambiato |= ui.checkbox(&mut c.vsync, "acceso (più latenza, niente tearing)").changed();
+        cambiato |= ui.checkbox(&mut c.vsync, "acceso").changed();
         ui.end_row();
 
         if c.vsync {
@@ -621,7 +575,7 @@ fn impostazioni_gioco(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> bool {
             ui.allocate_ui_with_layout(
                 egui::vec2(0.0, alta),
                 egui::Layout::left_to_right(egui::Align::Center),
-                |ui| ui.add_enabled(false, egui::Label::new("col vsync decide lo schermo")),
+                |ui| ui.add_enabled(false, egui::Label::new("deciso dal vsync")),
             );
         } else {
             ui.label("Limite fps");
@@ -630,14 +584,11 @@ fn impostazioni_gioco(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> bool {
         ui.end_row();
 
         ui.label("Schermo intero");
-        cambiato |=
-            ui.checkbox(&mut c.schermo_intero_esclusivo, "esclusivo (vale dal prossimo avvio)").changed();
+        cambiato |= ui.checkbox(&mut c.schermo_intero_esclusivo, "esclusivo (dal prossimo avvio)").changed();
         ui.end_row();
 
         ui.label("Nel giro");
-        cambiato |= ui
-            .checkbox(&mut c.punteggio_dal_vivo, "punteggio e precisione dal vivo, in alto a sinistra")
-            .changed();
+        cambiato |= ui.checkbox(&mut c.punteggio_dal_vivo, "punteggio e precisione").changed();
         ui.end_row();
 
         ui.label("Aggiornamenti");
@@ -662,9 +613,9 @@ pub fn pausa(ui: &mut Ui, secondi: u32, attesa: std::time::Duration) -> Azione {
     scheda(ui, "pausa", |ui| {
         let mut azione = Azione::Nessuna;
         ui.label(RichText::new("In pausa").size(22.0).strong());
-        ui.label(RichText::new(format!("Restano {secondi} secondi. Il tempo è fermo.")).color(TENUE));
+        ui.label(RichText::new(format!("Restano {secondi} s")).color(TENUE));
         ui.add_space(6.0);
-        if pulsante_dopo(ui, "Riprendi", attesa) {
+        if pulsante_dopo(ui, "Riprendi (Esc)", attesa) {
             azione = Azione::Riprendi;
         }
         if pulsante(ui, "Esci dal giro", false) {
@@ -776,7 +727,7 @@ pub fn riepilogo(ui: &mut Ui, r: &Riepilogo, info: &InfoRiepilogo) -> Azione {
         if !info.parametri.standard() {
             ui.label(
                 RichText::new(format!(
-                    "Parametri cambiati (dimensione {}, velocità {}): il giro è salvato ma non conta per il record.",
+                    "Fuori classifica: dimensione {}, velocità {}",
                     percento(info.parametri.dimensione),
                     percento(info.parametri.velocita)
                 ))
@@ -785,13 +736,7 @@ pub fn riepilogo(ui: &mut Ui, r: &Riepilogo, info: &InfoRiepilogo) -> Azione {
             );
         }
         if info.sensibilita_usata.is_some() {
-            ui.label(
-                RichText::new(
-                    "Sensibilità a caso: il giro è salvato con quella usata ma non conta per il record.",
-                )
-                .color(AVVISO)
-                .size(13.0),
-            );
+            ui.label(RichText::new("Fuori classifica: sensibilità a caso").color(AVVISO).size(13.0));
         }
         if let Some(a) = info.avviso {
             ui.label(RichText::new(a).color(AVVISO).size(13.0));
@@ -810,7 +755,7 @@ pub fn riepilogo(ui: &mut Ui, r: &Riepilogo, info: &InfoRiepilogo) -> Azione {
                 }
             }
         }
-        if pulsante_dopo(ui, "Rigioca", info.attesa) {
+        if pulsante_dopo(ui, "Rigioca (R)", info.attesa) {
             azione = Azione::Inizia;
         }
         if pulsante(ui, "Statistiche", false) {
@@ -819,7 +764,6 @@ pub fn riepilogo(ui: &mut Ui, r: &Riepilogo, info: &InfoRiepilogo) -> Azione {
         if pulsante(ui, "Torna alla home", false) {
             azione = Azione::TornaAlMenu;
         }
-        ui.label(RichText::new("R rigioca subito, anche adesso.").color(TENUE).size(12.0));
         azione
     })
 }
@@ -867,7 +811,7 @@ mod test {
             let (mut posto, mut premuto) = (egui::Rect::NOTHING, false);
             let mut uscita = ctx.run_ui(input(eventi), |ui| {
                 let sopra = ui.cursor().min;
-                premuto = pulsante_dopo(ui, "Riprendi", attesa);
+                premuto = pulsante_dopo(ui, "Riprendi (Esc)", attesa);
                 posto = egui::Rect::from_min_max(sopra, ui.min_rect().max);
             });
             // Senza scheda video le texture non si caricano: si buttano.
@@ -935,13 +879,7 @@ mod test {
     }
 
     #[test]
-    fn la_spiegazione_dice_durata_e_conto() {
-        let s = crate::scenari::di_aimpro();
-        let id = |id: &str| s.iter().find(|x| x.id == id).unwrap();
-        assert!(spiegazione(id("tile-frenzy"), 30.0).contains("30 secondi, conta i colpi"));
-        assert!(spiegazione(&s[0], 60.0).contains("60 secondi, conta i colpi"));
-        assert!(spiegazione(id("smoothbot"), 60.0).contains("tasto sinistro premuto"));
-        assert!(spiegazione(id("voxtargetswitch"), 60.0).contains("raffica"));
+    fn il_punteggio_di_kovaaks_ha_un_decimale() {
         assert_eq!(valore(742.46, Formato::Punti), "742.5 punti");
     }
 

@@ -6,8 +6,6 @@ use crate::aspetto::{ColoriBersaglio, Tema};
 use crate::config::{Config, LIMITI_VOLUME};
 use crate::mirino::{self, Forma, LIMITI_BORDO, LIMITI_LUNGHEZZA, LIMITI_SPAZIO, LIMITI_SPESSORE, Mirino};
 
-const TENUE: Color32 = Color32::from_rgb(161, 163, 169);
-
 fn colore32(c: [f32; 4]) -> Color32 {
     let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     Color32::from_rgba_unmultiplied(b(c[0]), b(c[1]), b(c[2]), b(c[3]))
@@ -109,9 +107,6 @@ pub fn mirino(ui: &mut Ui, c: &mut Config) -> bool {
         });
         ui.end_row();
     });
-    ui.label(
-        RichText::new("Nel giro il mirino è uguale all'anteprima, pixel per pixel.").color(TENUE).size(13.0),
-    );
     c.mirino != prima
 }
 
@@ -236,18 +231,9 @@ pub fn suoni(ui: &mut Ui, c: &mut Config, guasto: bool) -> Option<Option<u8>> {
             ui.end_row();
         }
     });
-    ui.label(
-        RichText::new(
-            "Suoni sintetizzati da aimpro. Escono da un thread a parte: il frame del giro non li aspetta.",
-        )
-        .color(TENUE)
-        .size(13.0),
-    );
     if guasto && c.suoni {
         ui.label(
-            RichText::new("L'uscita audio non risponde: per ora i suoni sono muti.")
-                .color(Color32::from_rgb(255, 210, 122))
-                .size(13.0),
+            RichText::new("Uscita audio non disponibile").color(Color32::from_rgb(255, 210, 122)).size(13.0),
         );
     }
     esito
