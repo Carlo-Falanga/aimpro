@@ -540,7 +540,7 @@ pub fn converti(testo: &str, nome_file: &str) -> Result<Convertito, String> {
             (2.0 * raggio_c).max(0.05)
         } else if forma == "capsula" {
             // Come Unreal: la capsula non è mai più bassa del suo diametro (poggia sui piedi anche così).
-            (car.f("MainBBHeight") * k).clamp(2.0 * raggio_c, 20.0_f64.max(2.0 * raggio_c))
+            (car.f("MainBBHeight") * k).clamp((2.0 * raggio_c).max(0.05), 20.0)
         } else {
             (car.f("MainBBHeight") * k).clamp(0.05, 20.0)
         };
