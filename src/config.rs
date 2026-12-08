@@ -66,6 +66,8 @@ pub struct Config {
     pub playlist: Vec<crate::playlist::Playlist>,
     /// Punteggio e precisione dal vivo nel giro, in alto a sinistra.
     pub punteggio_dal_vivo: bool,
+    /// Gli fps nel giro, in alto a destra.
+    pub mostra_fps: bool,
     /// La pagina del primo avvio (gioco, sensibilità, DPI) è già stata vista. Un file di prima senza il campo l'ha
     /// già vista: chi aveva le impostazioni le ha già scelte.
     pub primo_avvio_fatto: bool,
@@ -120,6 +122,7 @@ impl Config {
             preferiti: Vec::new(),
             playlist: Vec::new(),
             punteggio_dal_vivo: true,
+            mostra_fps: false,
             primo_avvio_fatto: false,
         }
     }
@@ -365,6 +368,7 @@ mod test {
                 voci: vec![crate::playlist::Voce { scenario: "tile-frenzy".into(), volte: 3 }],
             }],
             punteggio_dal_vivo: false,
+            mostra_fps: true,
             primo_avvio_fatto: true,
             durata_s: 45.0,
         };

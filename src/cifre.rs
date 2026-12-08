@@ -6,9 +6,10 @@
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 
 /// I caratteri dell'atlante, nell'ordine delle celle.
-pub const CARATTERI: &str = "0123456789%";
-/// La cella del segno di percento.
+pub const CARATTERI: &str = "0123456789%FPS";
+/// Le celle del segno di percento e delle lettere di "FPS".
 pub const PERCENTO: usize = 10;
+pub const FPS: [usize; 3] = [11, 12, 13];
 /// Pixel per em dei glifi nell'atlante: le cifre ne vengono alte circa 142, più del conto alla rovescia a 1080p.
 const DIMENSIONE: f32 = 230.0;
 /// Margine attorno a ogni glifo, in pixel dell'atlante: tiene separati i glifi anche nei mipmap piccoli.
@@ -28,7 +29,7 @@ pub struct Cifre {
     pub altezza: u32,
     /// I livelli dell'atlante, dal più grande: ognuno metà del precedente.
     pub livelli: Vec<Vec<u8>>,
-    pub celle: [Cella; 11],
+    pub celle: [Cella; 14],
     /// Dalla cima della cella alla linea di base, in pixel dell'atlante.
     pub base: f32,
     /// L'altezza di una cifra (lo zero, dalla linea di base in su).
@@ -56,7 +57,7 @@ impl Cifre {
         }
         let base = MARGINE as f32 + (-su).ceil();
         let altezza = base as u32 + giu.ceil() as u32 + MARGINE;
-        let mut celle = [Cella::default(); 11];
+        let mut celle = [Cella::default(); 14];
         let mut x = 0;
         for (i, c) in CARATTERI.chars().enumerate() {
             let avanzo = f.h_advance(f.glyph_id(c));

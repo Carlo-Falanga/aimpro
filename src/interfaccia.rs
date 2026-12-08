@@ -591,6 +591,10 @@ fn impostazioni_gioco(ui: &mut Ui, c: &mut Config, info: &InfoMenu) -> bool {
         cambiato |= ui.checkbox(&mut c.punteggio_dal_vivo, "punteggio e precisione").changed();
         ui.end_row();
 
+        ui.label("");
+        cambiato |= ui.checkbox(&mut c.mostra_fps, "fps, in alto a destra").changed();
+        ui.end_row();
+
         ui.label("Aggiornamenti");
         cambiato |= ui.checkbox(&mut c.controlla_aggiornamenti, "controlla all'avvio").changed();
         ui.end_row();

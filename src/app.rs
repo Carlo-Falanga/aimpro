@@ -156,6 +156,8 @@ pub struct App {
     pub ridotta: bool,
     attesa: tempo::Attesa,
     prossima_scadenza: i64,
+    /// Il contatore degli fps del giro.
+    fps: ContaFps,
     prossimo_ridisegno: Option<Instant>,
     /// Impostazioni cambiate e non ancora scritte: si scrivono a mouse rilasciato, non a ogni frame di un
     /// trascinamento.
@@ -281,6 +283,7 @@ impl App {
             ridotta: false,
             attesa: tempo::Attesa::new(),
             prossima_scadenza: 0,
+            fps: ContaFps::default(),
             prossimo_ridisegno: None,
             da_salvare: false,
             testo_pannello_menu: None,
@@ -312,6 +315,7 @@ impl App {
             self.suoni.scegli(&self.config.timbri.nomi());
         }
         self.prossima_scadenza = 0;
+        self.fps = ContaFps::default();
     }
 
     /// La sensibilità in uso: quella scelta per il fattore a caso, e in verticale per il moltiplicatore.
@@ -699,6 +703,8 @@ impl App {
                 .then(|| ((restante / 1000.0).ceil() as u32, (restante / self.giro.durata_ms()) as f32)),
             conto,
             dal_vivo: (nel_giro && self.config.punteggio_dal_vivo).then(|| self.giro.dal_vivo(tempo_ms)),
+            // Prima della prima misura niente numero (non "0 FPS").
+            fps: (nel_giro && self.config.mostra_fps && self.fps.mostrati > 0).then_some(self.fps.mostrati),
         }
     }
 
@@ -724,6 +730,7 @@ impl App {
             self.prossima_scadenza += periodo;
         }
         let a0 = crate::allocazioni::totale();
+        self.fps.frame(inizio);
         self.latenza.inizio_frame(inizio);
         let Some(frame) = self.grafica.as_mut().and_then(Grafica::acquisisci) else {
             return;
@@ -1362,5 +1369,56 @@ mod test {
         }
         // Dalla home Gioca parte subito, anche con l'istante rimasto dal riepilogo.
         assert!(pulsanti_pronti(Stato::Menu, Some(e), e));
+    }
+}
+
+/// Gli fps del giro come si leggono: i frame contati su un quarto di secondo, così il numero resta leggibile.
+#[derive(Default)]
+struct ContaFps {
+    da: i64,
+    ultimo: i64,
+    frame: u32,
+    mostrati: u32,
+}
+
+impl ContaFps {
+    fn frame(&mut self, adesso: i64) {
+        // Si contano gli intervalli fra un frame e l'altro: il frame che apre la finestra non conta. Dopo una
+        // pausa o fra un giro e l'altro (un buco di più di un quarto di secondo) si riparte da capo, tenendo il
+        // numero di prima.
+        let ultimo = std::mem::replace(&mut self.ultimo, adesso);
+        if self.da == 0 || adesso < self.da || tempo::ms(adesso - ultimo) > 250.0 {
+            self.da = adesso;
+            self.frame = 0;
+            return;
+        }
+        self.frame += 1;
+        let passati = tempo::ms(adesso - self.da);
+        if passati >= 250.0 {
+            self.mostrati = (f64::from(self.frame) * 1000.0 / passati).round() as u32;
+            self.da = adesso;
+            self.frame = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod test_fps {
+    use super::*;
+
+    #[test]
+    fn gli_fps_si_contano_su_un_quarto_di_secondo() {
+        let mut f = ContaFps::default();
+        let passo = tempo::tick(1000.0 / 240.0);
+        let mut t = 1_000_000;
+        for _ in 0..70 {
+            f.frame(t);
+            t += passo;
+        }
+        assert!((239..=241).contains(&f.mostrati), "{}", f.mostrati);
+        // Dopo una pausa di un secondo il numero resta quello di prima e si rimisura da capo.
+        t += tempo::tick(1000.0);
+        f.frame(t);
+        assert!((239..=241).contains(&f.mostrati), "{}", f.mostrati);
     }
 }
