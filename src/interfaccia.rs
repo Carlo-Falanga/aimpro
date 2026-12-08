@@ -6,7 +6,7 @@
 use egui::{Align2, Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 
 use crate::aggiornamento::Stato as StatoAggiornamento;
-use crate::config::{Config, LIMITI_DPI, LIMITI_DURATA, LIMITI_FOV, LIMITI_FPS, LIMITI_MOLTIPLICATORE_Y};
+use crate::config::{Config, LIMITI_DPI, LIMITI_DURATA, LIMITI_FPS, LIMITI_MOLTIPLICATORE_Y};
 use crate::giro::Riepilogo;
 use crate::scenari::{Parametri, Scenario};
 use crate::sensibilita::{
@@ -492,7 +492,7 @@ pub fn righe_sensibilita(ui: &mut Ui, c: &mut Config, complete: bool) -> bool {
         cambiato |= ui
             .add(
                 egui::DragValue::new(&mut c.fov)
-                    .range(LIMITI_FOV.0..=LIMITI_FOV.1)
+                    .range(c.gioco.limiti_fov().0..=c.gioco.limiti_fov().1)
                     .speed(0.1)
                     .max_decimals(2),
             )

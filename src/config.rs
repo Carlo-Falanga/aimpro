@@ -141,7 +141,8 @@ impl Config {
         Parametri { dimensione: self.dimensione, velocita: self.velocita }
     }
 
-    /// Riporta ogni valore fuori dai limiti al predefinito del gioco.
+    /// Riporta ogni valore fuori dai limiti al predefinito del gioco; il FOV fra 50 e 140 si ferma invece al limite
+    /// del gioco.
     pub fn normalizzata(mut self) -> Self {
         let p = Config::predefinita(self.gioco);
         if !dentro(self.moltiplicatore_y, LIMITI_MOLTIPLICATORE_Y) {
@@ -159,8 +160,11 @@ impl Config {
         if !dentro(self.sensibilita, self.gioco.limiti_sensibilita()) {
             self.sensibilita = p.sensibilita;
         }
-        if !dentro(self.fov, LIMITI_FOV) {
-            self.fov = p.fov;
+        if !dentro(self.fov, self.gioco.limiti_fov()) {
+            // Un FOV che le versioni di prima potevano salvare (dentro LIMITI_FOV) si ferma al limite del gioco
+            // più vicino; uno assurdo o illeggibile torna al predefinito.
+            let (min, max) = self.gioco.limiti_fov();
+            self.fov = if dentro(self.fov, LIMITI_FOV) { self.fov.clamp(min, max) } else { p.fov };
         }
         if !dentro(self.dpi, LIMITI_DPI) {
             self.dpi = p.dpi;
@@ -496,6 +500,18 @@ controlla_aggiornamenti = false
         assert_eq!(c.fov, 103.0);
         assert_eq!(c.dpi, 800.0);
         assert_eq!(c.limite_fps, 0);
+    }
+
+    #[test]
+    fn il_fov_resta_dentro_quelli_del_gioco() {
+        let fov = |gioco, fov| Config { gioco, fov, ..Config::default() }.normalizzata().fov;
+        assert_eq!(fov(Gioco::Marathon, 120.0), 105.0);
+        assert_eq!(fov(Gioco::Marathon, 50.0), 55.0);
+        assert_eq!(fov(Gioco::Marathon, 100.0), 100.0);
+        assert_eq!(fov(Gioco::Cs2, 110.0), 90.0);
+        assert_eq!(fov(Gioco::Apex, f64::NAN), 90.0);
+        assert_eq!(fov(Gioco::Apex, 500.0), 90.0);
+        assert_eq!(fov(Gioco::Cm360, 130.0), 130.0);
     }
 
     #[test]
