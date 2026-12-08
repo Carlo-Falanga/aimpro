@@ -164,7 +164,8 @@ usano solo i test.
 
 Uno scenario è un file TOML. Per aggiungerne uno basta metterlo in `%APPDATA%\aimpro\scenari\` o nella sua
 sottocartella `kovaaks\` (al più 3000 file `.toml`, letti in ordine di nome in un thread mentre parte la grafica:
-misurati 246 file in 22 ms): compare in MY SCENARIOS, nella sua categoria. Un file rovinato o con un
+misurati 246 file in 22 ms): compare in MY SCENARIOS, o in AIMPRO SCENARIOS insieme a quelli di serie se sta in
+`kovaaks\`, nella sua categoria. Un file rovinato o con un
 id già usato si salta, e la home lo dice in una riga con il nome del file e il motivo (al più 3 righe e il numero
 degli altri); non blocca niente.
 
@@ -318,8 +319,8 @@ preferiti. Il font è Roboto (Apache 2.0, in `font/`).
   PLAY (lo scenario scelto o quello di turno della playlist), impostazioni, STATS, la sensibilità in uso, esci.
   Le impostazioni si aprono in una finestra al centro sopra la home scurita (Carlo, 06/12/2026), larga 760 punti
   della tela; si chiudono con la X, con Esc o cliccando fuori.
-- Lo Sandbox Browser a sinistra: le schede AIMPRO SCENARIOS, MY SCENARIOS (quelli di `%APPDATA%\aimpro\scenari\`,
-  con gli avvisi dei file saltati), AIMPRO PLAYLISTS, MY PLAYLISTS; ricerca per nome, categoria e descrizione
+- Lo Sandbox Browser a sinistra: le schede AIMPRO SCENARIOS, MY SCENARIOS (quelli di `%APPDATA%\aimpro\scenari\`;
+  quelli di `kovaaks\` stanno in AIMPRO SCENARIOS; le due schede mostrano gli avvisi dei file saltati), AIMPRO PLAYLISTS, MY PLAYLISTS; ricerca per nome, categoria e descrizione
   (senza badare a maiuscole e accenti), ordine (categoria, titolo, preferiti); ogni riga ha stella, play, nome,
   categoria, record e "+" per aggiungerla a una playlist. Un clic sceglie lo scenario, due lo giocano. In fondo
   dimensione e velocità dei bersagli; nelle playlist il nome di una nuova.
@@ -401,7 +402,7 @@ file vecchi non reggono alza `formato`.
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                      # 275 test: scenari, bersagli in metri e convertitore, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
+cargo test                      # 276 test: scenari, bersagli in metri e convertitore, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
 cargo run --release             # il gioco, a schermo intero (Esc pausa, F3 pannello della latenza)
 cargo run --release -- --finestra            # in una finestra normale
 cargo run --release -- --bench --secondi 15  # il banco: misura da solo ed esce, scrive misure\bench-<ora>.md

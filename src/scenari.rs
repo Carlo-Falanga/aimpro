@@ -292,6 +292,17 @@ pub struct Scenario {
     pub file: Option<PathBuf>,
 }
 
+impl Scenario {
+    /// Convertito da KovaaK's: viene dalla sottocartella `kovaaks`, dove `aimpro --converti` mette i file.
+    pub fn di_kovaaks(&self) -> bool {
+        self.file
+            .as_deref()
+            .and_then(|f| f.parent())
+            .and_then(|c| c.file_name())
+            .is_some_and(|n| n.eq_ignore_ascii_case("kovaaks"))
+    }
+}
+
 // ------------------------------------------------------------------ il file
 
 #[derive(Deserialize)]
@@ -742,6 +753,16 @@ pub fn carica(cartella: &Path) -> (Vec<Scenario>, Vec<String>) {
 
 #[cfg(test)]
 mod test {
+
+    #[test]
+    fn quelli_della_sottocartella_kovaaks_sono_di_kovaaks() {
+        let mut s = di_aimpro().remove(0);
+        assert!(!s.di_kovaaks());
+        s.file = Some(PathBuf::from("C:/x/scenari/mio.toml"));
+        assert!(!s.di_kovaaks());
+        s.file = Some(PathBuf::from("C:/x/scenari/kovaaks/k-smoothbot.toml"));
+        assert!(s.di_kovaaks());
+    }
 
     #[test]
     fn uno_scenario_kovaaks_si_legge_e_si_controlla() {
