@@ -19,7 +19,7 @@ use glam::{DVec3, Mat4};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
-use crate::aspetto::{self, ColoriBersaglio, Tema};
+use crate::aspetto::{self, ColoriBersaglio, ColoriStanza, Tema};
 use crate::cifre::{self, Cifre};
 use crate::mirino::{self, Mirino};
 pub use crate::scenari::MAX_SFERE;
@@ -182,7 +182,10 @@ pub struct Grafica {
     scala: f32,
     mirino: Mirino,
     colori: ColoriBersaglio,
-    tema: Tema,
+    /// I colori della stanza e la griglia.
+    stanza_colori: ColoriStanza,
+    /// Campioni per pixel sui bordi dei bersagli (1 = spento).
+    antialiasing: u8,
     /// Le misure delle celle dell'atlante delle cifre (i pixel sono già in scheda video).
     cifre: Cifre,
 }
@@ -484,7 +487,8 @@ impl Grafica {
             scala: finestra_scala(),
             mirino: Mirino::default(),
             colori: ColoriBersaglio::default(),
-            tema: Tema::Grafite,
+            stanza_colori: Tema::Grafite.colori(),
+            antialiasing: 4,
             cifre,
         })
     }
@@ -499,15 +503,22 @@ impl Grafica {
     }
 
     /// Mirino, colori dei bersagli e tema della stanza: vanno in scheda video al prossimo frame, una volta sola.
-    pub fn imposta_aspetto(&mut self, m: Mirino, colori: ColoriBersaglio, tema: Tema) {
+    pub fn imposta_aspetto(
+        &mut self,
+        m: Mirino,
+        colori: ColoriBersaglio,
+        stanza: ColoriStanza,
+        antialiasing: u8,
+    ) {
+        self.antialiasing = antialiasing;
         if m != self.mirino {
             self.mirino = m;
             self.rett_scritti = (u32::MAX, 0, 0, 0, false, None, None);
         }
         self.colori = colori;
-        if tema != self.tema {
-            // Tempo e punteggio prendono il colore del testo del tema.
-            self.tema = tema;
+        if stanza != self.stanza_colori {
+            // Tempo e punteggio prendono il colore del testo della stanza.
+            self.stanza_colori = stanza;
             self.rett_scritti = (u32::MAX, 0, 0, 0, false, None, None);
         }
     }
@@ -585,16 +596,23 @@ impl Grafica {
                 |u| (u.zona, u.sfere, u.corpi),
             );
             let (zona, sfere, corpi) = s.sfere.map_or(precedenti, |x| (x.zona, x.dati, x.corpi));
-            let stanza = self.tema.colori();
+            let stanza = self.stanza_colori;
             let u = Uniformi {
-                occhio: [s.occhio.x as f32, s.occhio.y as f32, s.occhio.z as f32, 0.0],
+                // La quarta componente: i campioni per pixel sui bordi dei bersagli.
+                occhio: [
+                    s.occhio.x as f32,
+                    s.occhio.y as f32,
+                    s.occhio.z as f32,
+                    f32::from(self.antialiasing),
+                ],
                 bersaglio_normale: aspetto::vec4(self.colori.normale),
                 bersaglio_guardato: aspetto::vec4(self.colori.guardato),
                 bersaglio_colpito: aspetto::vec4(self.colori.colpito),
                 pavimento: aspetto::vec4_f(stanza.pavimento),
                 soffitto: aspetto::vec4_f(stanza.soffitto),
                 pareti: aspetto::vec4_f(stanza.pareti),
-                linee: aspetto::vec4_f(stanza.linee),
+                // La quarta componente dice allo shader quali righe disegnare.
+                linee: [stanza.linee[0], stanza.linee[1], stanza.linee[2], stanza.griglia.codice()],
                 zona,
                 sfere,
                 corpi,
@@ -621,7 +639,7 @@ impl Grafica {
                 self.egui.update_buffers(&self.device, &self.queue, &mut encoder, st.primitive, st.schermo);
         }
 
-        let fondo = self.tema.colori().fondo;
+        let fondo = self.stanza_colori.fondo;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -721,7 +739,7 @@ impl Grafica {
             let quante = if sec >= 100 { 3.0 } else { 2.0 };
             let largo = quante * self.cifre.avanzo(0, ch);
             let x = (cx - largo / 2.0).round();
-            let colore = self.tema.colori().testo;
+            let colore = self.stanza_colori.testo;
             if sec < 10 {
                 let x = self.glifo(0, x, y, ch, colore);
                 self.glifo(sec as usize, x, y, ch, colore);
@@ -732,16 +750,16 @@ impl Grafica {
             let hb = (3.0 * s).round().max(2.0);
             let yb = y + ch + (10.0 * s).round();
             let xb = (cx - lb / 2.0).round();
-            let mut fondo_barra = self.tema.colori().testo;
+            let mut fondo_barra = self.stanza_colori.testo;
             fondo_barra[3] = 0.18;
             self.aggiungi(xb, yb, lb, hb, fondo_barra, 0.0);
-            self.aggiungi(xb, yb, lb, hb, self.tema.colori().accento, 1.0);
+            self.aggiungi(xb, yb, lb, hb, self.stanza_colori.accento, 1.0);
         }
         if let Some(n) = conto {
             // Il conto alla rovescia: una cifra grande sopra il mirino.
             let ch = (120.0 * s).round();
             let cw = self.cifre.avanzo((n % 10) as usize, ch);
-            let colore = self.tema.colori().testo;
+            let colore = self.stanza_colori.testo;
             self.glifo((n % 10) as usize, (cx - cw / 2.0).round(), (cy - ch - 60.0 * s).round(), ch, colore);
         }
         if let Some((punti, precisione)) = dal_vivo {
@@ -749,11 +767,11 @@ impl Grafica {
             let x = (28.0 * s).round();
             let y = (22.0 * s).round();
             let ch = (30.0 * s).round();
-            self.numero(punti, x, y, ch, self.tema.colori().testo);
+            self.numero(punti, x, y, ch, self.stanza_colori.testo);
             if let Some(p) = precisione {
                 let ph = (18.0 * s).round();
                 let yp = y + ch + (10.0 * s).round();
-                let accento = self.tema.colori().accento;
+                let accento = self.stanza_colori.accento;
                 let fine = self.numero(p, x, yp, ph, accento);
                 self.glifo(cifre::PERCENTO, fine, yp, ph, accento);
             }
@@ -767,7 +785,7 @@ impl Grafica {
             let spazio = (6.0 * s).round();
             let largo = c[..quante].iter().chain(&cifre::FPS).map(|&i| self.cifre.avanzo(i, ch)).sum::<f32>()
                 + spazio;
-            let colore = self.tema.colori().testo;
+            let colore = self.stanza_colori.testo;
             let fine = self.numero(f, (w - 28.0 * s - largo).round(), y, ch, colore);
             let mut x = fine + spazio;
             for i in cifre::FPS {

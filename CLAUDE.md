@@ -55,7 +55,10 @@ Release compilata con `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`.
 - `mirino.rs`: il mirino a parametri (croce, punto, cerchio; lunghezza, spessore, spazio, bordo, colore). `pezzi` dà
   la geometria in pixel una volta sola e la usano sia il giro (rettangoli e anelli istanziati) sia l'anteprima delle
   impostazioni: l'anteprima è uguale al giro pixel per pixel.
-- `aspetto.rs`: i colori dei bersagli e i tre temi della stanza (Grafite, quella di prima; Notte; Sabbia).
+- `aspetto.rs`: i colori dei bersagli, i tre temi della stanza (Grafite, quella di prima; Notte; Sabbia) come punti di
+  partenza, i colori della stanza scelti a mano (pareti, pavimento, soffitto, righe; testo del giro chiaro o scuro
+  secondo il contrasto) e la griglia (nessuna, larga ogni 4 m, fitta anche al metro). Antialiasing dei bersagli: 1,
+  2, 4 o 8 raggi per pixel sui corpi (`fs_corpo`), bordo analitico di un pixel sulle sfere (netto se spento).
 - `suoni.rs`: i suoni del giro (sparo, raffica, colpo a segno, errore, comparsa). Ognuno suona un timbro scelto in
   Impostazioni da un catalogo di 36 timbri morbidi (blip, pop, legni, campanelle, gocce, tonfi; nessuno da arma,
   Carlo 06/12/2026), sintetizzati all'avvio (nessun file, nessun suono di altri) alla stessa intensità e col picco a
@@ -402,7 +405,7 @@ file vecchi non reggono alza `formato`.
 ```
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                      # 277 test: scenari, bersagli in metri e convertitore, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
+cargo test                      # 278 test: scenari, bersagli in metri e convertitore, giro, tracking, shader, home, sensibilità e variazione, impostazioni, mirino, colori, suoni, menu, visuale, registro, storico, statistiche, misure, tempo, aggiornamento, soglie del banco
 cargo run --release             # il gioco, a schermo intero (Esc pausa, F3 pannello della latenza)
 cargo run --release -- --finestra            # in una finestra normale
 cargo run --release -- --bench --secondi 15  # il banco: misura da solo ed esce, scrive misure\bench-<ora>.md
