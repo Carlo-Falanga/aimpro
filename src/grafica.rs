@@ -65,7 +65,7 @@ pub struct SferaGpu {
 /// Un corpo degli scenari di KovaaK's per lo shader: il tratto di moto (come `bersagli::Tratto`) e la forma.
 /// `a` = istante d'inizio del tratto (secondi dei bersagli) e piedi; `b` = velocità e accelerazione; `c` = velocità
 /// voluta (x, z), gravità e istante di comparsa (secondi di gioco; enorme se non è in campo); `d` = forma (0
-/// ellissoide, 1 cilindro, 2 scatola), altezza, raggio, raggio della testa; `e` = altezza del centro della testa e
+/// ellissoide, 1 cilindro, 2 scatola, 3 capsula), altezza, raggio, raggio della testa; `e` = altezza del centro della testa e
 /// tempo dei bersagli per secondo di gioco.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug, Default)]
