@@ -98,7 +98,10 @@ pub fn filtra<'a>(scenari: &'a [Scenario], ricerca: &str, ordine: Ordine, c: &Co
         })
         .collect();
     match ordine {
-        Ordine::Categoria => {}
+        // Stabile: dentro ogni categoria resta l'ordine della libreria (prima quelli di serie, poi i file).
+        Ordine::Categoria => {
+            v.sort_by_key(|s| crate::scenari::Categoria::TUTTE.iter().position(|c| *c == s.categoria))
+        }
         Ordine::TitoloAz => v.sort_by_key(|s| s.nome.to_lowercase()),
         Ordine::TitoloZa => v.sort_by_key(|s| std::cmp::Reverse(s.nome.to_lowercase())),
         // Stabile: dentro i due gruppi resta l'ordine della libreria.
@@ -1023,11 +1026,11 @@ fn browser(
     let scenari: Vec<&Scenario> = match h.scheda {
         Scheda::ScenariAimpro => filtra(info.menu.scenari, &h.ricerca, h.ordine, c)
             .into_iter()
-            .filter(|s| s.file.is_none())
+            .filter(|s| s.file.is_none() || s.di_kovaaks())
             .collect(),
         Scheda::ScenariMiei => filtra(info.menu.scenari, &h.ricerca, h.ordine, c)
             .into_iter()
-            .filter(|s| s.file.is_some())
+            .filter(|s| s.file.is_some() && !s.di_kovaaks())
             .collect(),
         _ => Vec::new(),
     };
@@ -1186,7 +1189,7 @@ fn vuoto_o_avvisi(ui: &mut Ui, tl: Tela, scheda: Scheda, vuoto: bool, info: &Inf
             },
         );
     }
-    if scheda == Scheda::ScenariMiei {
+    if scheda.scenari() {
         for a in info.menu.avvisi_scenari {
             ui.add_space(tl.n(6.0));
             ui.label(RichText::new(a).font(tl.f(15.0, Peso::Normale)).color(AVVISO));
