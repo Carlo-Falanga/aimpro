@@ -108,7 +108,14 @@ fn fs_stanza(i: UscitaStanza) -> @location(0) vec4<f32> {
         uv = i.mondo.xy;
         base = u.pareti.rgb;
     }
-    let l = max(linee(uv, 1.0) * 0.35, linee(uv, 4.0));
+    // Le righe: u.linee.w è la griglia (0 nessuna, 1 una ogni 4 m, 2 anche una al metro).
+    var l = 0.0;
+    if (u.linee.w > 0.5) {
+        l = linee(uv, 4.0);
+    }
+    if (u.linee.w > 1.5) {
+        l = max(l, linee(uv, 1.0) * 0.35);
+    }
     var c = mix(base, u.linee.rgb, l * 0.8);
     let distanza = length(i.mondo - u.occhio.xyz);
     c = c * mix(1.0, 0.72, clamp(distanza / 30.0, 0.0, 1.0));
@@ -192,8 +199,11 @@ fn fs_sfera(i: UscitaSfera) -> @location(0) vec4<f32> {
     let b = dot(oc, rd);
     let d2 = dot(oc, oc) - b * b;
     let dist = sqrt(max(d2, 0.0)) - r;
-    // Bordo morbido largo un pixel.
-    let alfa = clamp(0.5 - dist / max(fwidth(dist), 1e-6), 0.0, 1.0);
+    // Bordo morbido largo un pixel; con l'antialiasing spento (u.occhio.w = 1) bordo netto.
+    var alfa = clamp(0.5 - dist / max(fwidth(dist), 1e-6), 0.0, 1.0);
+    if (u.occhio.w < 1.5) {
+        alfa = select(0.0, 1.0, dist <= 0.0);
+    }
     if (alfa <= 0.0) {
         discard;
     }
@@ -258,7 +268,8 @@ fn vs_corpo(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> U
     let cima = max(c.d.y, c.e.x + c.d.w);
     let centro = p + vec3<f32>(0.0, cima * 0.5, 0.0);
     // Metà della diagonale del volume che contiene il corpo: basta da qualunque lato lo si guardi.
-    let mezzo = length(vec3<f32>(c.d.z, cima * 0.5, c.d.z)) * 1.05 + c.d.w;
+    // In più qualche pixel di margine (un centesimo della distanza), per i raggi dell'antialiasing sul bordo.
+    let mezzo = length(vec3<f32>(c.d.z, cima * 0.5, c.d.z)) * 1.05 + c.d.w + length(centro - u.occhio.xyz) * 0.01;
     let a = angoli[v];
     let q = centro + (f.destra.xyz * a.x + f.su.xyz * a.y) * mezzo;
     var o: UscitaCorpo;
@@ -394,29 +405,77 @@ fn tocca_corpo(c: Corpo, piedi: vec3<f32>, rd: vec3<f32>, n: ptr<function, vec3<
     return t;
 }
 
-@fragment
-fn fs_corpo(i: UscitaCorpo) -> @location(0) vec4<f32> {
-    let c = u.corpi[i.indice];
-    let rd = normalize(i.mondo - u.occhio.xyz);
-    var n = vec3<f32>(0.0, 1.0, 0.0);
-    let t = tocca_corpo(c, i.piedi, rd, &n);
-    if (t < 0.0) {
-        discard;
+// Dove cadono i campioni dentro il pixel (in pixel dal centro): 1 nel centro, 2 in diagonale, 4 a griglia ruotata, 8 come lo
+// schema standard di Direct3D.
+fn campione(n: u32, k: u32) -> vec2<f32> {
+    if (n <= 1u) {
+        return vec2<f32>(0.0, 0.0);
     }
-    // Senza buffer di profondità i corpi si disegnano in ordine di indice: un pixel coperto da un corpo più vicino
-    // lungo lo stesso raggio non si disegna (come per i colpi, che vanno al più vicino). Gli slot vuoti hanno
-    // raggio 0.
+    if (n <= 2u) {
+        return select(vec2<f32>(0.25, 0.25), vec2<f32>(-0.25, -0.25), k == 1u);
+    }
+    if (n <= 4u) {
+        var q = array<vec2<f32>, 4>(
+            vec2<f32>(-0.125, -0.375), vec2<f32>(0.375, -0.125), vec2<f32>(0.125, 0.375), vec2<f32>(-0.375, 0.125)
+        );
+        return q[k];
+    }
+    var o = array<vec2<f32>, 8>(
+        vec2<f32>(1.0, -3.0), vec2<f32>(-1.0, 3.0), vec2<f32>(5.0, 1.0), vec2<f32>(-3.0, -5.0),
+        vec2<f32>(-5.0, 5.0), vec2<f32>(-7.0, -1.0), vec2<f32>(3.0, 7.0), vec2<f32>(7.0, -7.0)
+    );
+    return o[k] / 16.0;
+}
+
+// Vero se lungo il raggio rd un altro corpo in campo sta davanti al punto a distanza t. Senza buffer di profondità
+// i corpi si disegnano in ordine di indice: un raggio coperto da un corpo più vicino non conta (come per i colpi,
+// che vanno al più vicino). Gli slot vuoti hanno raggio 0.
+fn coperto_da_altri(indice: u32, rd: vec3<f32>, t: f32) -> bool {
     for (var j = 0u; j < 16u; j = j + 1u) {
         let altro = u.corpi[j];
-        if (j == i.indice || altro.d.z <= 0.0 || f.tempo.x < altro.c.w) {
+        if (j == indice || altro.d.z <= 0.0 || f.tempo.x < altro.c.w) {
             continue;
         }
         var na = vec3<f32>(0.0);
         let ta = tocca_corpo(altro, piedi(altro, f.tempo.x * altro.e.y), rd, &na);
         if (ta >= 0.0 && ta < t - 1e-4) {
-            discard;
+            return true;
         }
     }
+    return false;
+}
+
+@fragment
+fn fs_corpo(i: UscitaCorpo) -> @location(0) vec4<f32> {
+    // Le derivate prima di ogni discard: servono a spostare il raggio dentro il pixel.
+    let dx = dpdx(i.mondo);
+    let dy = dpdy(i.mondo);
+    let c = u.corpi[i.indice];
+    var rd = normalize(i.mondo - u.occhio.xyz);
+    var n = vec3<f32>(0.0, 1.0, 0.0);
+    var t = -1.0;
+    // L'antialiasing: più raggi nel pixel; la parte di quelli che toccano il corpo senza un altro corpo davanti è
+    // la sua copertura, e il colore viene dal primo. Così dove due corpi si sovrappongono i bordi si sommano giusti.
+    let campioni = u32(clamp(u.occhio.w, 1.0, 8.0));
+    var coperti = 0u;
+    for (var k = 0u; k < campioni; k = k + 1u) {
+        let o = campione(campioni, k);
+        let rk = normalize(i.mondo + dx * o.x + dy * o.y - u.occhio.xyz);
+        var nk = vec3<f32>(0.0, 1.0, 0.0);
+        let tk = tocca_corpo(c, i.piedi, rk, &nk);
+        if (tk >= 0.0 && !coperto_da_altri(i.indice, rk, tk)) {
+            coperti = coperti + 1u;
+            if (t < 0.0) {
+                t = tk;
+                n = nk;
+                rd = rk;
+            }
+        }
+    }
+    if (coperti == 0u) {
+        discard;
+    }
+    let alfa = f32(coperti) / f32(campioni);
     var stato = 0.0;
     if (f32(i.indice) == f.tempo.y) {
         stato = 1.0 + f.tempo.z;
@@ -426,7 +485,7 @@ fn fs_corpo(i: UscitaCorpo) -> @location(0) vec4<f32> {
     let bordo = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
     let colore = colore_bersaglio(stato);
     let col = colore * (0.38 + 0.62 * diffusa) + mix(colore, vec3<f32>(1.0), 0.6) * bordo * 0.35;
-    return vec4<f32>(col, 1.0);
+    return vec4<f32>(col * alfa, alfa);
 }
 
 // ---------------------------------------------------------------- rettangoli (mirino e tempo)

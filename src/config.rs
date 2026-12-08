@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::aspetto::{ColoriBersaglio, Tema};
+use crate::aspetto::{ColoriBersaglio, ColoriStanza, Griglia, StanzaPersonale, Tema};
 use crate::mirino::Mirino;
 use crate::scenari::Parametri;
 use crate::sensibilita::{Gioco, Variazione};
@@ -21,6 +21,9 @@ pub const LIMITI_VOLUME: (f64, f64) = (0.0, 100.0);
 /// come vuole").
 pub const LIMITI_DURATA: (f64, f64) = (10.0, 300.0);
 pub const DURATA_DI_BASE: f64 = 60.0;
+
+/// I livelli di antialiasing dei bersagli: campioni per pixel.
+pub const ANTIALIASING: [u8; 4] = [1, 2, 4, 8];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -49,6 +52,12 @@ pub struct Config {
     pub mirino: Mirino,
     pub bersagli: ColoriBersaglio,
     pub tema: Tema,
+    /// I colori della stanza scelti a mano; se mancano valgono quelli del tema.
+    pub stanza: Option<StanzaPersonale>,
+    /// Le righe sulle superfici della stanza (un file vecchio senza il campo le prende fitte, come prima).
+    pub griglia: Griglia,
+    /// I campioni per pixel sui bordi dei bersagli: 1 (spento), 2, 4 o 8.
+    pub antialiasing: u8,
     /// I suoni del giro (sparo, raffica, colpo, errore, comparsa).
     pub suoni: bool,
     /// Da 0 a 100.
@@ -112,6 +121,9 @@ impl Config {
             mirino: Mirino::default(),
             bersagli: ColoriBersaglio::default(),
             tema: Tema::Grafite,
+            stanza: None,
+            griglia: Griglia::Fitta,
+            antialiasing: 4,
             suoni: true,
             volume: 50.0,
             timbri: Timbri::default(),
@@ -140,6 +152,14 @@ impl Config {
         }
     }
 
+    /// I colori della stanza del giro: quelli scelti a mano, o quelli del tema, con la griglia scelta.
+    pub fn colori_stanza(&self) -> ColoriStanza {
+        match &self.stanza {
+            Some(s) => s.colori(self.griglia),
+            None => ColoriStanza { griglia: self.griglia, ..self.tema.colori() },
+        }
+    }
+
     pub fn parametri(&self) -> Parametri {
         Parametri { dimensione: self.dimensione, velocita: self.velocita }
     }
@@ -148,6 +168,9 @@ impl Config {
     /// del gioco.
     pub fn normalizzata(mut self) -> Self {
         let p = Config::predefinita(self.gioco);
+        if !ANTIALIASING.contains(&self.antialiasing) {
+            self.antialiasing = p.antialiasing;
+        }
         if !dentro(self.moltiplicatore_y, LIMITI_MOLTIPLICATORE_Y) {
             self.moltiplicatore_y = p.moltiplicatore_y;
         }
@@ -350,6 +373,14 @@ mod test {
             },
             bersagli: ColoriBersaglio { normale: [1, 2, 3], guardato: [4, 5, 6], colpito: [7, 8, 9] },
             tema: Tema::Sabbia,
+            stanza: Some(StanzaPersonale {
+                pareti: [200, 190, 180],
+                pavimento: [90, 80, 70],
+                soffitto: [210, 200, 190],
+                linee: [10, 20, 30],
+            }),
+            griglia: Griglia::Larga,
+            antialiasing: 8,
             suoni: false,
             volume: 35.0,
             timbri: Timbri {

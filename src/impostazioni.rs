@@ -2,7 +2,7 @@
 
 use egui::{Color32, CornerRadius, RichText, Sense, Stroke, Ui};
 
-use crate::aspetto::{ColoriBersaglio, Tema};
+use crate::aspetto::{ColoriBersaglio, ColoriStanza, Griglia, StanzaPersonale, Tema};
 use crate::config::{Config, LIMITI_VOLUME};
 use crate::mirino::{self, Forma, LIMITI_BORDO, LIMITI_LUNGHEZZA, LIMITI_SPAZIO, LIMITI_SPESSORE, Mirino};
 
@@ -21,14 +21,14 @@ const ALTEZZA_ANTEPRIMA: f32 = 2.0 * (LIMITI_SPAZIO.1 + LIMITI_LUNGHEZZA.1 + LIM
 
 /// L'anteprima del mirino sulla parete della stanza del tema scelto, con gli stessi pixel del giro
 /// (`mirino::pezzi`).
-fn anteprima(ui: &mut Ui, m: &Mirino, tema: Tema) {
+fn anteprima(ui: &mut Ui, m: &Mirino, stanza: ColoriStanza) {
     let (area, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), ALTEZZA_ANTEPRIMA), Sense::hover());
     let p = ui.painter_at(area);
-    let stanza = tema.colori();
     p.rect_filled(area, CornerRadius::same(8), colore3(stanza.pareti));
     // Le linee della griglia, come sulla parete del giro.
-    let linee = colore3(stanza.linee).gamma_multiply(0.6);
+    let linee =
+        colore3(stanza.linee).gamma_multiply(if stanza.griglia == Griglia::Nessuna { 0.0 } else { 0.6 });
     let passo = 24.0;
     let mut x = area.left() + (area.width() % passo) / 2.0;
     while x < area.right() {
@@ -76,7 +76,7 @@ fn valore(ui: &mut Ui, v: &mut f32, (min, max): (f32, f32), attivo: bool) -> boo
 /// L'editor del mirino. Vero se è cambiato.
 pub fn mirino(ui: &mut Ui, c: &mut Config) -> bool {
     let prima = c.mirino;
-    anteprima(ui, &c.mirino, c.tema);
+    anteprima(ui, &c.mirino, c.colori_stanza());
     let m = &mut c.mirino;
     egui::Grid::new("mirino").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
         ui.label("Forma");
@@ -110,9 +110,9 @@ pub fn mirino(ui: &mut Ui, c: &mut Config) -> bool {
     c.mirino != prima
 }
 
-/// I colori dei bersagli e il tema della stanza. Vero se sono cambiati.
+/// I colori dei bersagli, della stanza e la griglia. Vero se sono cambiati.
 pub fn aspetto(ui: &mut Ui, c: &mut Config) -> bool {
-    let (colori, tema) = (c.bersagli, c.tema);
+    let (colori, tema, personale, griglia, aa) = (c.bersagli, c.tema, c.stanza, c.griglia, c.antialiasing);
     egui::Grid::new("aspetto").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
         ui.label("Bersaglio");
         egui::color_picker::color_edit_button_srgb(ui, &mut c.bersagli.normale);
@@ -130,8 +130,42 @@ pub fn aspetto(ui: &mut Ui, c: &mut Config) -> bool {
         ui.end_row();
         ui.label("Stanza");
         ui.horizontal(|ui| {
+            // Un tema rimette i suoi colori; dopo un colore cambiato a mano nessun tema resta acceso.
             for t in Tema::TUTTI {
-                ui.selectable_value(&mut c.tema, t, t.nome());
+                if ui.selectable_label(c.stanza.is_none() && c.tema == t, t.nome()).clicked() {
+                    c.tema = t;
+                    c.stanza = None;
+                }
+            }
+        });
+        ui.end_row();
+        let mut s = c.stanza.unwrap_or_else(|| StanzaPersonale::da(&c.tema.colori()));
+        let prima = s;
+        for (nome, colore) in [
+            ("Pareti", &mut s.pareti),
+            ("Pavimento", &mut s.pavimento),
+            ("Soffitto", &mut s.soffitto),
+            ("Righe", &mut s.linee),
+        ] {
+            ui.label(nome);
+            egui::color_picker::color_edit_button_srgb(ui, colore);
+            ui.end_row();
+        }
+        if s != prima {
+            c.stanza = Some(s);
+        }
+        ui.label("Antialiasing");
+        ui.horizontal(|ui| {
+            for a in crate::config::ANTIALIASING {
+                let nome = if a == 1 { "Spento".to_string() } else { format!("{a}x") };
+                ui.selectable_value(&mut c.antialiasing, a, nome);
+            }
+        });
+        ui.end_row();
+        ui.label("Griglia");
+        ui.horizontal(|ui| {
+            for g in Griglia::TUTTE {
+                ui.selectable_value(&mut c.griglia, g, g.nome());
             }
         });
         ui.end_row();
@@ -139,7 +173,7 @@ pub fn aspetto(ui: &mut Ui, c: &mut Config) -> bool {
     // La stanza del tema con le tre sfere: come si vedranno nel giro.
     let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 90.0), Sense::hover());
     let p = ui.painter_at(area);
-    let stanza = c.tema.colori();
+    let stanza = c.colori_stanza();
     p.rect_filled(area, CornerRadius::same(8), colore3(stanza.pareti));
     let f = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
     for (i, (col, nome)) in [
@@ -161,7 +195,11 @@ pub fn aspetto(ui: &mut Ui, c: &mut Config) -> bool {
                 .lerp_to_gamma(Color32::from_gray(if stanza.pareti[0] > 0.4 { 20 } else { 230 }), 0.7),
         );
     }
-    c.bersagli != colori || c.tema != tema
+    c.bersagli != colori
+        || c.tema != tema
+        || c.stanza != personale
+        || c.griglia != griglia
+        || c.antialiasing != aa
 }
 
 /// Interruttore e volume. `Some(true)`: "Senti"; `Some(false)`: cambiati; `None`: niente.

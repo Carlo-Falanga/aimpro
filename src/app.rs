@@ -305,7 +305,12 @@ impl App {
         self.fov_y = fov_verticale(self.config.gioco, self.config.fov);
         if let Some(g) = self.grafica.as_mut() {
             g.imposta_vsync(self.config.vsync);
-            g.imposta_aspetto(self.config.mirino, self.config.bersagli, self.config.tema);
+            g.imposta_aspetto(
+                self.config.mirino,
+                self.config.bersagli,
+                self.config.colori_stanza(),
+                self.config.antialiasing,
+            );
         }
         if self.col_banco {
             self.suoni.imposta(self.suoni_banco, 50.0);
