@@ -142,6 +142,8 @@ pub struct Scena {
     pub conto: Option<u32>,
     /// Punteggio e precisione in percento, in alto a sinistra; `None` se spento o fuori dal giro.
     pub dal_vivo: DalVivo,
+    /// Gli fps, in alto a destra; `None` se spenti o fuori dal giro.
+    pub fps: Option<u32>,
 }
 
 /// Il disegno di egui da aggiungere sopra la scena.
@@ -176,7 +178,7 @@ pub struct Grafica {
     n_rett: usize,
     /// Secondi, conto alla rovescia, dimensioni e punteggio dal vivo dell'ultima scrittura dei rettangoli; se
     /// cambiano si riscrivono.
-    rett_scritti: (u32, u32, u32, u32, bool, DalVivo),
+    rett_scritti: (u32, u32, u32, u32, bool, DalVivo, Option<u32>),
     scala: f32,
     mirino: Mirino,
     colori: ColoriBersaglio,
@@ -478,7 +480,7 @@ impl Grafica {
             gruppo,
             rett: [Rett::default(); MAX_RETT],
             n_rett: 0,
-            rett_scritti: (u32::MAX, 0, 0, 0, false, None),
+            rett_scritti: (u32::MAX, 0, 0, 0, false, None, None),
             scala: finestra_scala(),
             mirino: Mirino::default(),
             colori: ColoriBersaglio::default(),
@@ -500,13 +502,13 @@ impl Grafica {
     pub fn imposta_aspetto(&mut self, m: Mirino, colori: ColoriBersaglio, tema: Tema) {
         if m != self.mirino {
             self.mirino = m;
-            self.rett_scritti = (u32::MAX, 0, 0, 0, false, None);
+            self.rett_scritti = (u32::MAX, 0, 0, 0, false, None, None);
         }
         self.colori = colori;
         if tema != self.tema {
             // Tempo e punteggio prendono il colore del testo del tema.
             self.tema = tema;
-            self.rett_scritti = (u32::MAX, 0, 0, 0, false, None);
+            self.rett_scritti = (u32::MAX, 0, 0, 0, false, None, None);
         }
     }
 
@@ -518,7 +520,7 @@ impl Grafica {
         self.config.height = altezza;
         self.scala = scala.max(1.0);
         self.surface.configure(&self.device, &self.config);
-        self.rett_scritti = (u32::MAX, 0, 0, 0, false, None);
+        self.rett_scritti = (u32::MAX, 0, 0, 0, false, None, None);
     }
 
     pub fn imposta_vsync(&mut self, vsync: bool) {
@@ -603,9 +605,9 @@ impl Grafica {
             }
             let conto = s.conto.unwrap_or(0);
             let chiave =
-                (secondi, conto, self.config.width, self.config.height, s.tempo.is_some(), s.dal_vivo);
+                (secondi, conto, self.config.width, self.config.height, s.tempo.is_some(), s.dal_vivo, s.fps);
             if chiave != self.rett_scritti {
-                self.prepara_rettangoli(s.tempo.map(|t| t.0), s.conto, s.dal_vivo);
+                self.prepara_rettangoli(s.tempo.map(|t| t.0), s.conto, s.dal_vivo, s.fps);
                 self.queue.write_buffer(&self.b_rett, 0, bytemuck::cast_slice(&self.rett[..self.n_rett]));
                 self.rett_scritti = chiave;
             }
@@ -688,7 +690,13 @@ impl Grafica {
         }
     }
 
-    fn prepara_rettangoli(&mut self, secondi: Option<u32>, conto: Option<u32>, dal_vivo: DalVivo) {
+    fn prepara_rettangoli(
+        &mut self,
+        secondi: Option<u32>,
+        conto: Option<u32>,
+        dal_vivo: DalVivo,
+        fps: Option<u32>,
+    ) {
         self.n_rett = 0;
         let s = self.scala;
         let (w, h) = (self.config.width as f32, self.config.height as f32);
@@ -748,6 +756,22 @@ impl Grafica {
                 let accento = self.tema.colori().accento;
                 let fine = self.numero(p, x, yp, ph, accento);
                 self.glifo(cifre::PERCENTO, fine, yp, ph, accento);
+            }
+        }
+        if let Some(f) = fps {
+            // In alto a destra: il numero e "FPS", allineati al margine come il punteggio a sinistra.
+            let ch = (18.0 * s).round();
+            let y = (22.0 * s).round();
+            let mut c = [0usize; cifre::MAX_CIFRE];
+            let quante = cifre::cifre_di(f, &mut c);
+            let spazio = (6.0 * s).round();
+            let largo = c[..quante].iter().chain(&cifre::FPS).map(|&i| self.cifre.avanzo(i, ch)).sum::<f32>()
+                + spazio;
+            let colore = self.tema.colori().testo;
+            let fine = self.numero(f, (w - 28.0 * s - largo).round(), y, ch, colore);
+            let mut x = fine + spazio;
+            for i in cifre::FPS {
+                x = self.glifo(i, x, y, ch, colore);
             }
         }
     }
